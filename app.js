@@ -33,6 +33,11 @@ try {
 }
 
 let deferredInstallPrompt = null;
+let installInstalled = false;
+let installDismissed = false;
+try {
+  installDismissed = sessionStorage.getItem("collab_install_dismissed") === "1";
+} catch {}
 const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
 
@@ -40,20 +45,27 @@ window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
   deferredInstallPrompt = e;
   renderChrome();
+  renderFloatingInstall();
 });
 
 window.addEventListener("appinstalled", () => {
   deferredInstallPrompt = null;
+  installInstalled = true;
   toast("Collab installed on your device.", "success");
   renderChrome();
+  renderFloatingInstall();
 });
 
 async function triggerInstall() {
   if (deferredInstallPrompt) {
     await deferredInstallPrompt.prompt();
     const { outcome } = await deferredInstallPrompt.userChoice;
-    if (outcome === "accepted") deferredInstallPrompt = null;
+    if (outcome === "accepted") {
+      deferredInstallPrompt = null;
+      installInstalled = true;
+    }
     renderChrome();
+    renderFloatingInstall();
     return;
   }
   if (isIOS && !isStandalone) {
@@ -61,14 +73,63 @@ async function triggerInstall() {
       title: "Install Collab on iPhone / iPad",
       size: "sm",
       body: `
-        <p style="font-size:14px;line-height:1.6;margin:0;color:var(--text-secondary);">
-          1. Tap the <strong>Share</strong> button in Safari's toolbar.<br>
-          2. Scroll down and tap <strong>Add to Home Screen</strong>.<br>
-          3. Tap <strong>Add</strong> to launch Collab like a native app.
-        </p>
+        <div class="install-guide">
+          <div class="install-guide-step"><span class="install-step-num">1</span><span>Tap the <strong>Share</strong> button in Safari's toolbar.</span></div>
+          <div class="install-guide-step"><span class="install-step-num">2</span><span>Scroll down and tap <strong>Add to Home Screen</strong>.</span></div>
+          <div class="install-guide-step"><span class="install-step-num">3</span><span>Tap <strong>Add</strong> to launch Collab full-screen like an app.</span></div>
+        </div>
       `
     });
+    return;
   }
+  openModal({
+    title: "Install Collab App",
+    size: "sm",
+    body: `
+      <div class="install-guide">
+        <p class="install-guide-intro">Install Collab directly from your browser for faster access and a full-screen app experience.</p>
+        <div class="install-guide-step"><span class="install-step-num">1</span><span><strong>Chrome / Edge (Desktop):</strong> Click the install icon in the address bar, or open the menu (&#8942;) and select <strong>Install Collab</strong>.</span></div>
+        <div class="install-guide-step"><span class="install-step-num">2</span><span><strong>Android (Chrome):</strong> Tap the menu (&#8942;) and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</span></div>
+        <div class="install-guide-step"><span class="install-step-num">3</span><span><strong>Safari (iOS / macOS):</strong> Open Share and select <strong>Add to Home Screen</strong> or <strong>Add to Dock</strong>.</span></div>
+      </div>
+    `
+  });
+}
+
+function renderFloatingInstall() {
+  const root = document.getElementById("install-float-root");
+  if (!root) return;
+  const shouldShow = !isStandalone && !installInstalled && !installDismissed;
+  if (!shouldShow) {
+    root.innerHTML = "";
+    return;
+  }
+
+  root.innerHTML = `
+    <div class="install-float" role="region" aria-label="Install Collab app">
+      <button type="button" class="install-float-btn" id="floating-install-btn">
+        <span class="install-float-icon" aria-hidden="true">
+          ${icon("download", "icon-sm")}
+        </span>
+        <span class="install-float-copy">
+          <span class="install-float-title">Install App</span>
+          <span class="install-float-sub">Fast &amp; full-screen</span>
+        </span>
+        <span class="install-float-spark" aria-hidden="true">${icon("sparkles", "icon-sm")}</span>
+      </button>
+      <button type="button" class="install-float-close" id="floating-install-close" aria-label="Hide install button">&times;</button>
+    </div>
+  `;
+
+  root.querySelector("#floating-install-btn")?.addEventListener("click", triggerInstall);
+  root.querySelector("#floating-install-close")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    installDismissed = true;
+    try {
+      sessionStorage.setItem("collab_install_dismissed", "1");
+    } catch {}
+    renderFloatingInstall();
+  });
 }
 
 // Register service worker & update banner
@@ -167,7 +228,7 @@ function renderChrome() {
   if (!state.user || !state.profile) return;
   const route = parseRoute().name;
   const isActive = (names) => names.includes(route);
-  const canShowInstall = !isStandalone && (deferredInstallPrompt || isIOS);
+  const canShowInstall = !isStandalone && !installInstalled;
 
   const sidebar = document.getElementById("sidebar");
   sidebar.innerHTML = `
@@ -199,7 +260,7 @@ function renderChrome() {
     </nav>
 
     <div class="sidebar-footer">
-      ${canShowInstall ? `<button type="button" class="btn btn-secondary btn-sm btn-block" id="sb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
+      ${canShowInstall ? `<button type="button" class="btn btn-install-inline btn-sm btn-block" id="sb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
       <a href="#profile" class="sidebar-profile-row">
         ${renderAvatar(state.profile, "avatar-sm")}
         <div class="sidebar-profile-meta">
@@ -217,12 +278,12 @@ function renderChrome() {
   const topbar = document.getElementById("mobile-topbar");
   topbar.innerHTML = `
     <a href="#home" class="brand-lockup">
-      <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" style="width:30px;height:30px;" />
-      <span class="brand-wordmark" style="font-size:16px;">Collab</span>
+      <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img mobile-logo-img" />
+      <span class="brand-wordmark mobile-brand-wordmark">Collab</span>
     </a>
     <div class="mobile-topbar-actions">
-      <button type="button" class="icon-btn" id="mb-menu-btn" aria-label="More destinations">${icon("menu", "icon-sm")}</button>
       <a href="#notifications" class="icon-btn mobile-icon-badge" aria-label="Notifications">${icon("bell", "icon-sm")}<span data-badge="notif"></span></a>
+      <button type="button" class="icon-btn" id="mb-menu-btn" aria-label="More destinations">${icon("menu", "icon-sm")}</button>
     </div>
   `;
   topbar.querySelector("#mb-menu-btn")?.addEventListener("click", () => {
@@ -239,7 +300,7 @@ function renderChrome() {
           <a href="#settings" class="nav-item" data-mc>${icon("settings")} Settings</a>
           <a href="#help" class="nav-item" data-mc>${icon("help")} Help &amp; support</a>
           ${state.isAdmin ? `<a href="#admin" class="nav-item" data-mc>${icon("shield")} Admin</a>` : ""}
-          ${canShowInstall ? `<button type="button" class="btn btn-secondary btn-block" id="mb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
+          ${canShowInstall ? `<button type="button" class="btn btn-install-inline btn-block" id="mb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
           <button type="button" class="btn btn-outline-danger btn-block" id="mb-logout-btn">${icon("logout", "icon-sm")} Sign out</button>
         </div>
       `,
@@ -254,15 +315,32 @@ function renderChrome() {
   // Mobile Bottom 5-Tab Nav
   const bnav = document.getElementById("mobile-bottom-nav");
   bnav.innerHTML = `
-    <a href="#home" class="bottom-nav-btn ${isActive(["home", "post", "videos"]) ? "active" : ""}">${icon("home")} <span>Home</span></a>
-    <a href="#discover" class="bottom-nav-btn ${isActive(["discover"]) ? "active" : ""}">${icon("compass")} <span>Discover</span></a>
-    <button type="button" class="bottom-nav-btn" id="mb-create-btn" aria-label="Create"><span class="bottom-create-circle">${icon("plus", "icon-sm")}</span><span>Create</span></button>
-    <a href="#chats" class="bottom-nav-btn ${isActive(["chats"]) ? "active" : ""}">${icon("chat")} <span>Chats</span><span data-badge="chat"></span></a>
-    <a href="#profile" class="bottom-nav-btn ${isActive(["profile"]) ? "active" : ""}">${icon("user")} <span>Profile</span></a>
+    <a href="#home" class="bottom-nav-btn ${isActive(["home", "post", "videos"]) ? "active" : ""}">
+      <span class="bottom-nav-pill">${icon("home")}</span>
+      <span>Home</span>
+    </a>
+    <a href="#discover" class="bottom-nav-btn ${isActive(["discover"]) ? "active" : ""}">
+      <span class="bottom-nav-pill">${icon("compass")}</span>
+      <span>Discover</span>
+    </a>
+    <button type="button" class="bottom-nav-btn bottom-nav-create" id="mb-create-btn" aria-label="Create">
+      <span class="bottom-create-circle">${icon("plus")}</span>
+      <span>Create</span>
+    </button>
+    <a href="#chats" class="bottom-nav-btn ${isActive(["chats"]) ? "active" : ""}">
+      <span class="bottom-nav-pill">${icon("chat")}</span>
+      <span>Chats</span>
+      <span data-badge="chat"></span>
+    </a>
+    <a href="#profile" class="bottom-nav-btn ${isActive(["profile"]) ? "active" : ""}">
+      <span class="bottom-nav-pill">${icon("user")}</span>
+      <span>Profile</span>
+    </a>
   `;
   bnav.querySelector("#mb-create-btn")?.addEventListener("click", openCreateMenu);
 
   updateBadgeDOM();
+  renderFloatingInstall();
 }
 
 async function renderRightPanel() {
@@ -429,6 +507,7 @@ onAuthStateChanged(auth, async (user) => {
     shell.hidden = true;
     authRoot.hidden = false;
     renderAuthScreen(authRoot, "login");
+    renderFloatingInstall();
     return;
   }
 

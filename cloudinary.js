@@ -8,25 +8,21 @@ export const CLOUDINARY_AUTO_ENDPOINT = `https://api.cloudinary.com/v1_1/${CLOUD
 
 const LIMITS = {
   image: {
-    maxBytes: 10 * 1024 * 1024, // 10 MB
     types: ["image/jpeg", "image/png", "image/webp", "image/gif"],
     exts: [".jpg", ".jpeg", ".png", ".webp", ".gif"],
-    label: "image (JPG, PNG, WebP, GIF up to 10 MB)"
+    label: "image (JPG, PNG, WebP, GIF)"
   },
   video: {
-    maxBytes: 100 * 1024 * 1024, // 100 MB
     types: ["video/mp4", "video/webm", "video/quicktime", "video/ogg"],
     exts: [".mp4", ".webm", ".mov", ".ogv"],
-    label: "video (MP4, WebM, MOV up to 100 MB)"
+    label: "video (MP4, WebM, MOV, OGV)"
   },
   audio: {
-    maxBytes: 20 * 1024 * 1024, // 20 MB
     types: ["audio/webm", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/aac"],
     exts: [".webm", ".mp3", ".m4a", ".ogg", ".wav", ".aac"],
-    label: "audio (WebM, MP3, M4A, OGG, WAV up to 20 MB)"
+    label: "audio (WebM, MP3, M4A, OGG, WAV, AAC)"
   },
   raw: {
-    maxBytes: 25 * 1024 * 1024, // 25 MB
     types: [
       "application/pdf",
       "application/msword",
@@ -38,7 +34,7 @@ const LIMITS = {
       "application/x-zip-compressed"
     ],
     exts: [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".txt", ".zip"],
-    label: "document (PDF, DOCX, PPTX, XLSX, TXT, ZIP up to 25 MB)"
+    label: "document (PDF, DOCX, PPTX, XLSX, TXT, ZIP)"
   }
 };
 
@@ -66,10 +62,6 @@ export function validateFile(file, allowedKinds = ["image", "video", "audio", "r
 
   if (!mimeMatch && !extMatch) {
     return { valid: false, error: `Invalid ${kind} format. Expected ${rule.label}.` };
-  }
-  if (file.size > rule.maxBytes) {
-    const mb = Math.round(rule.maxBytes / (1024 * 1024));
-    return { valid: false, error: `File is too large (${formatBytes(file.size)}). Maximum for ${kind} is ${mb} MB.` };
   }
   if (file.size === 0) {
     return { valid: false, error: "The selected file is empty." };

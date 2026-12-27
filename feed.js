@@ -117,7 +117,7 @@ export function renderPostCard(post, authorOverride = null) {
 
       ${images.length ? `
         <div class="post-media-grid count-${Math.min(images.length, 4)}">
-          ${images.slice(0, 4).map((img) => `
+          ${images.map((img) => `
             <img class="post-media-item" src="${esc(optimizeImageUrl(img.url, 960))}" alt="${esc(post.text?.slice(0, 80) || "Post image")}" loading="lazy" referrerpolicy="no-referrer" data-lightbox="${esc(img.url)}" />
           `).join("")}
         </div>
@@ -623,8 +623,8 @@ export function openPostComposer({ defaultType = "text", onPublished = null } = 
 
       <div id="cmp-media-zone" ${postType === "image" || postType === "video" ? "" : "hidden"}>
         <div class="form-group">
-          <label class="form-label" id="cmp-media-label">Upload ${postType === "video" ? "video (MP4, WebM, MOV up to 100 MB)" : "images (up to 4, 10 MB each)"}</label>
-          <input class="input" type="file" id="cmp-file" ${postType === "video" ? 'accept="video/*"' : 'accept="image/*" multiple'} />
+          <label class="form-label" id="cmp-media-label">Upload ${postType === "video" ? "video (MP4, WebM, MOV)" : "images (JPG, PNG, WebP, GIF)"}</label>
+          <input class="input" type="file" id="cmp-file" ${postType === "video" ? 'accept="video/*" multiple' : 'accept="image/*" multiple'} />
           <div id="cmp-progress"></div>
         </div>
         <div id="cmp-preview" class="preview-grid"></div>
@@ -686,11 +686,11 @@ export function openPostComposer({ defaultType = "text", onPublished = null } = 
           oppZone.hidden = postType !== "opportunity";
           mediaZone.hidden = !(postType === "image" || postType === "video");
           if (postType === "video") {
-            mediaLabel.textContent = "Upload video (MP4, WebM, MOV up to 100 MB)";
+            mediaLabel.textContent = "Upload video (MP4, WebM, MOV)";
             fileInput.accept = "video/*";
-            fileInput.multiple = false;
+            fileInput.multiple = true;
           } else {
-            mediaLabel.textContent = "Upload images (up to 4, 10 MB each)";
+            mediaLabel.textContent = "Upload images (JPG, PNG, WebP, GIF)";
             fileInput.accept = "image/*";
             fileInput.multiple = true;
           }
@@ -702,9 +702,7 @@ export function openPostComposer({ defaultType = "text", onPublished = null } = 
       fileInput.addEventListener("change", async (e) => {
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
-        const maxCount = postType === "video" ? 1 : 4;
-        const toUpload = files.slice(0, maxCount - uploadedMedia.length);
-        if (!toUpload.length) return toast(`Maximum ${maxCount} media file(s) allowed.`, "warning");
+        const toUpload = files;
 
         uploading = true;
         pubBtn.disabled = true;

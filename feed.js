@@ -82,6 +82,7 @@ export function renderPostCard(post, authorOverride = null) {
   const media = Array.isArray(post.media) ? post.media : [];
   const images = media.filter((m) => m.kind === "image");
   const videos = media.filter((m) => m.kind === "video");
+  const ytVideos = media.filter((m) => m.kind === "youtube" && /^[A-Za-z0-9_-]{11}$/.test(String(m.videoId || "")));
 
   return `
     <article class="post-card" data-post-id="${esc(post.id)}" data-author-id="${esc(post.authorId)}">
@@ -129,6 +130,14 @@ export function renderPostCard(post, authorOverride = null) {
             <source src="${esc(getVideoStreamUrl(videos[0].url))}" />
             Your browser does not support video playback.
           </video>
+        </div>
+      ` : ""}
+
+      ${ytVideos.length ? `
+        <div class="yt-post-facade" data-yt-embed="${esc(ytVideos[0].videoId)}" data-yt-title="${esc(ytVideos[0].title || "YouTube video")}">
+          <img src="${esc(safeUrl(ytVideos[0].thumbnailUrl || `https://i.ytimg.com/vi/${ytVideos[0].videoId}/hqdefault.jpg`))}" alt="${esc(ytVideos[0].title || "YouTube video")}" loading="lazy" referrerpolicy="no-referrer" />
+          <button type="button" class="yt-facade-play" aria-label="Play YouTube video">${icon("play", "icon-lg")}</button>
+          <span class="yt-source-badge">YouTube${ytVideos[0].duration ? ` · ${esc(ytVideos[0].duration)}` : ""}</span>
         </div>
       ` : ""}
 
@@ -254,6 +263,16 @@ export function bindPostCardActions(root, onRefresh = null) {
         body: `<img class="lightbox-img" src="${esc(safeUrl(img.dataset.lightbox))}" alt="Full preview" referrerpolicy="no-referrer" />`
       });
     });
+  });
+
+  root.querySelectorAll("[data-yt-embed]").forEach((box) => {
+    box.addEventListener("click", () => {
+      const vid = box.dataset.ytEmbed || "";
+      if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) return;
+      const title = box.dataset.ytTitle || "YouTube video";
+      box.classList.add("playing");
+      box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${esc(vid)}?autoplay=1&rel=0" title="${esc(title)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe>`;
+    }, { once: true });
   });
 
   root.querySelectorAll("[data-like]").forEach((btn) => {

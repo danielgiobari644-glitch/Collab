@@ -304,9 +304,13 @@ export function renderAuthScreen(root, initialMode = "login") {
             });
           });
 
-          sendEmailVerification(user).catch(() => {});
+          const verifyRes = await sendVerificationEmailReal(user);
           trackEvent("sign_up", { method: "email" });
-          toast("Account created. Check your email to verify your address.", "success");
+          if (verifyRes.ok) {
+            toast(`Account created! We sent a real verification link to ${email}.`, "success", 5500);
+          } else {
+            toast(`Account created. ${verifyRes.error}`, "warning", 6000);
+          }
         } catch (err) {
           showError(mapAuthError(err));
           btn.disabled = false;
@@ -661,32 +665,159 @@ export function renderOnboarding(root, onComplete) {
   draw();
 }
 
-export async function refreshEmailVerificationBanner(targetEl) {
-  if (!state.user || state.user.emailVerified || !targetEl) return;
-  targetEl.innerHTML = `
-    <div class="notice-bar notice-warning">
-      <span><strong>Verify your email</strong> (${esc(state.user.email)}) to protect your account and recover access if needed.</span>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button type="button" class="btn btn-secondary btn-sm" id="resend-verify-btn">Resend</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="check-verify-btn">I verified</button>
-      </div>
-    </div>
-  `;
-  targetEl.querySelector("#resend-verify-btn")?.addEventListener("click", async () => {
-    try {
-      await sendEmailVerification(state.user);
-      toast("Verification email sent.", "success");
-    } catch (err) {
-      toast(mapAuthError(err), "error");
-    }
-  });
-  targetEl.querySelector("#check-verify-btn")?.addEventListener("click", async () => {
-    await state.user.reload();
-    if (state.user.emailVerified) {
-      targetEl.innerHTML = "";
-      toast("Email verified. Thank you!", "success");
+const VERIFY_COOLDOWN_MS = 60000;
+const VERIFY_COOLDOWN_KEY = "collab_email_verify_sent_at";
+
+export function getVerificationCooldownLeft() {
+  try {
+    const last = Number(sessionStorage.getItem(VERIFY_COOLDOWN_KEY) || 0);
+    const left = Math.ceil((last + VERIFY_COOLDOWN_MS - Date.now()) / 1000);
+    return left > 0 ? left : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function sendVerificationEmailReal(user = state.user) {
+  if (!user) return { ok: false, error: "Please sign in first." };
+  if (user.emailVerified) return { ok: true, alreadyVerified: true };
+
+  const cooldown = getVerificationCooldownLeft();
+  if (cooldown > 0) {
+    return { ok: false, cooldown, error: `Please wait ${cooldown}s before requesting another verification email.` };
+  }
+
+  const actionCodeSettings = {
+    url: `${window.location.origin}${window.location.pathname}#home`,
+    handleCodeInApp: false
+  };
+
+  try {
+    await sendEmailVerification(user, actionCodeSettings);
+  } catch (err) {
+    // Fallback without continue URL if current host is not yet on Firebase authorized domains
+    if (err?.code === "auth/unauthorized-continue-uri" || err?.code === "auth/invalid-continue-uri") {
+      try {
+        await sendEmailVerification(user);
+      } catch (fallbackErr) {
+        return { ok: false, error: mapAuthError(fallbackErr) };
+      }
     } else {
-      toast("Not verified yet. Check your inbox and try again.", "info");
+      return { ok: false, error: mapAuthError(err) };
     }
-  });
+  }
+
+  try {
+    sessionStorage.setItem(VERIFY_COOLDOWN_KEY, String(Date.now()));
+  } catch {}
+  return { ok: true, email: user.email };
+}
+
+export async function checkEmailVerifiedReal() {
+  if (!state.user) return { verified: false, error: "Not signed in." };
+  try {
+    await state.user.reload();
+    await state.user.getIdToken(true);
+    if (state.user.emailVerified) {
+      await updateDoc(doc(db, "users", state.user.uid), {
+        emailVerified: true,
+        emailVerifiedAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+      if (state.profile) state.profile.emailVerified = true;
+      invalidateUserCache(state.user.uid);
+      return { verified: true };
+    }
+    return { verified: false };
+  } catch (err) {
+    return { verified: false, error: mapAuthError(err) };
+  }
+}
+
+let activeVerifyFocusListener = null;
+
+export async function refreshEmailVerificationBanner(targetEl) {
+  if (!targetEl) return;
+  if (activeVerifyFocusListener) {
+    document.removeEventListener("visibilitychange", activeVerifyFocusListener);
+    activeVerifyFocusListener = null;
+  }
+  if (!state.user || state.user.emailVerified) {
+    targetEl.innerHTML = "";
+    return;
+  }
+
+  const render = () => {
+    const wait = getVerificationCooldownLeft();
+    targetEl.innerHTML = `
+      <div class="notice-bar notice-warning verify-banner">
+        <div class="verify-banner-copy">
+          <strong>Verify your email</strong> (${esc(state.user.email)})
+          <div class="form-hint" style="margin-top:2px;">Click the real verification link we sent to your inbox (check spam/promotions if missing).</div>
+        </div>
+        <div class="verify-banner-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="resend-verify-btn" ${wait > 0 ? "disabled" : ""}>${wait > 0 ? `Resend (${wait}s)` : "Resend link"}</button>
+          <button type="button" class="btn btn-primary btn-sm" id="check-verify-btn">I've verified</button>
+        </div>
+      </div>
+    `;
+
+    const resendBtn = targetEl.querySelector("#resend-verify-btn");
+    const checkBtn = targetEl.querySelector("#check-verify-btn");
+
+    resendBtn?.addEventListener("click", async () => {
+      resendBtn.disabled = true;
+      const res = await sendVerificationEmailReal(state.user);
+      if (res.ok) {
+        toast(`Verification email sent to ${state.user.email}.`, "success");
+        render();
+        const timer = setInterval(() => {
+          const left = getVerificationCooldownLeft();
+          const b = targetEl.querySelector("#resend-verify-btn");
+          if (!b || left <= 0) {
+            clearInterval(timer);
+            if (b) { b.disabled = false; b.textContent = "Resend link"; }
+          } else {
+            b.textContent = `Resend (${left}s)`;
+          }
+        }, 1000);
+      } else {
+        toast(res.error, "error");
+        resendBtn.disabled = false;
+      }
+    });
+
+    checkBtn?.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      checkBtn.textContent = "Checking...";
+      const res = await checkEmailVerifiedReal();
+      if (res.verified) {
+        targetEl.innerHTML = "";
+        toast("Email verified! Your account is now confirmed.", "success");
+        if (activeVerifyFocusListener) {
+          document.removeEventListener("visibilitychange", activeVerifyFocusListener);
+          activeVerifyFocusListener = null;
+        }
+      } else {
+        toast(res.error || "Not verified yet. Open the link in your inbox, then tap again.", "info");
+        checkBtn.disabled = false;
+        checkBtn.textContent = "I've verified";
+      }
+    });
+  };
+
+  render();
+
+  // Auto-detect when user clicks link in inbox and returns to Collab
+  activeVerifyFocusListener = async () => {
+    if (document.visibilityState !== "visible" || !state.user || state.user.emailVerified) return;
+    const res = await checkEmailVerifiedReal();
+    if (res.verified) {
+      targetEl.innerHTML = "";
+      toast("Email verified!", "success");
+      document.removeEventListener("visibilitychange", activeVerifyFocusListener);
+      activeVerifyFocusListener = null;
+    }
+  };
+  document.addEventListener("visibilitychange", activeVerifyFocusListener);
 }

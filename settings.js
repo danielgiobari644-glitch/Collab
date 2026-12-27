@@ -6,12 +6,17 @@ import {
   getUserProfile
 } from "./firebase.js";
 import {
-  esc, safeUrl, timeAgo, renderAvatar, icon, toast, confirmDialog,
+  esc, safeUrl, timeAgo, formatCount, renderAvatar, icon, toast, confirmDialog,
   navigate, SOCIAL_PLATFORMS
 } from "./utils.js";
-import { logoutUser } from "./auth.js";
+import { logoutUser, sendVerificationEmailReal, checkEmailVerifiedReal, getVerificationCooldownLeft } from "./auth.js";
 import { openEditProfileModal } from "./profile.js";
 import { requestPushPermission } from "./notifications.js";
+import {
+  connectAndVerifyYouTube, syncYouTubeChannelVideos, disconnectYouTubeChannel,
+  getSyncedYouTubeVideos, importYouTubeVideoToFeed, openYouTubePlayerModal,
+  renderYouTubeVideoCard
+} from "./youtube.js";
 
 export function applyTheme(theme = "dark") {
   let effective = theme;
@@ -74,12 +79,17 @@ export async function renderSettings(container, initialSection = "account") {
             </div>
             <button type="button" class="btn btn-secondary btn-sm" id="st-edit-prof">Edit profile</button>
           </div>
-          <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
             <div>
               <strong>Email verification</strong>
-              <div class="form-hint">${state.user.emailVerified ? "Your email address is verified." : "Your email is not yet verified."}</div>
+              <div class="form-hint">${state.user.emailVerified ? `Your email address (${esc(state.user.email)}) is verified.` : `Verify ${esc(state.user.email)} by clicking the real link sent to your inbox.`}</div>
             </div>
-            ${state.user.emailVerified ? `<span class="meta-success">Verified</span>` : `<button type="button" class="btn btn-secondary btn-sm" id="st-verify-btn">Send verification</button>`}
+            ${state.user.emailVerified ? `<span class="verified-chip">${icon("check", "icon-sm")} Verified</span>` : `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" id="st-verify-btn" ${getVerificationCooldownLeft() > 0 ? "disabled" : ""}>${getVerificationCooldownLeft() > 0 ? `Resend (${getVerificationCooldownLeft()}s)` : "Send verification"}</button>
+                <button type="button" class="btn btn-primary btn-sm" id="st-check-verify-btn">Check status</button>
+              </div>
+            `}
           </div>
         </div>
 
@@ -106,12 +116,30 @@ export async function renderSettings(container, initialSection = "account") {
       `;
 
       body.querySelector("#st-edit-prof").addEventListener("click", () => openEditProfileModal(profile, () => drawSection()));
-      body.querySelector("#st-verify-btn")?.addEventListener("click", async () => {
-        try {
-          await sendEmailVerification(state.user);
-          toast("Verification email sent.", "success");
-        } catch (err) {
-          toast(err.message, "error");
+      body.querySelector("#st-verify-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const res = await sendVerificationEmailReal(state.user);
+        if (res.ok) {
+          toast(`Verification email sent to ${state.user.email}. Check your inbox and spam folder.`, "success");
+          drawSection();
+        } else {
+          toast(res.error, "error");
+          btn.disabled = false;
+        }
+      });
+      body.querySelector("#st-check-verify-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Checking...";
+        const res = await checkEmailVerifiedReal();
+        if (res.verified) {
+          toast("Email verified! Your account status is updated.", "success");
+          drawSection();
+        } else {
+          toast(res.error || "Not verified yet. Open the link in your email inbox, then check again.", "info");
+          btn.disabled = false;
+          btn.textContent = "Check status";
         }
       });
       body.querySelector("#st-pw-form").addEventListener("submit", async (e) => {
@@ -229,11 +257,66 @@ export async function renderSettings(container, initialSection = "account") {
     } else if (section === "social") {
       const snap = await getDocs(query(collection(db, "socialAccounts"), where("userId", "==", state.user.uid)));
       const accounts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const verifiedYT = accounts.find((a) => a.platform === "youtube" && a.verified && a.status === "connected");
+      const ytVideos = verifiedYT ? await getSyncedYouTubeVideos(state.user.uid, 12) : [];
 
       body.innerHTML = `
+        <div class="card yt-verify-panel">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0 0 4px;font-size:18px;display:flex;align-items:center;gap:8px;">
+                ${icon("play", "icon-sm")} YouTube channel verification
+              </h2>
+              <p class="form-hint" style="margin:0;">Verify ownership of your real YouTube channel via Google OAuth (<code>youtube.readonly</code>) and sync your real uploaded videos to your profile.</p>
+            </div>
+            ${verifiedYT ? `<span class="verified-chip">${icon("check", "icon-sm")} Verified via Google</span>` : `<span class="meta-accent" style="font-size:12px;">Real OAuth</span>`}
+          </div>
+
+          <div id="yt-status-box" style="margin-top:12px;"></div>
+
+          ${verifiedYT ? `
+            <div class="yt-channel-banner">
+              ${verifiedYT.thumbnailUrl ? `<img src="${esc(safeUrl(verifiedYT.thumbnailUrl))}" alt="${esc(verifiedYT.title)}" class="yt-channel-avatar" referrerpolicy="no-referrer" />` : `<span class="avatar avatar-lg avatar-fallback">YT</span>`}
+              <div class="yt-channel-meta">
+                <div class="yt-channel-name">
+                  <a href="${esc(safeUrl(verifiedYT.url))}" target="_blank" rel="noopener noreferrer">${esc(verifiedYT.title || verifiedYT.username)}</a>
+                  <span class="verified-chip" style="font-size:11px;padding:2px 8px;">${icon("check", "icon-sm")} Verified</span>
+                </div>
+                <div class="meta-line" style="margin-top:3px;">
+                  <span>${esc(verifiedYT.customUrl || verifiedYT.channelId)}</span>
+                  ${verifiedYT.subscriberCount !== null && verifiedYT.subscriberCount !== undefined ? `<span class="meta-sep">·</span><span><strong>${formatCount(verifiedYT.subscriberCount)}</strong> subscribers</span>` : ""}
+                  <span class="meta-sep">·</span><span><strong>${formatCount(verifiedYT.videoCount || 0)}</strong> videos</span>
+                  <span class="meta-sep">·</span><span><strong>${formatCount(verifiedYT.viewCount || 0)}</strong> views</span>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="yt-sync-btn">${icon("repost", "icon-sm")} Sync videos</button>
+                <button type="button" class="btn btn-outline-danger btn-sm" id="yt-disconnect-btn">Disconnect</button>
+              </div>
+            </div>
+
+            ${ytVideos.length ? `
+              <h3 style="margin:18px 0 10px;font-size:15px;">Synced videos (${ytVideos.length})</h3>
+              <div class="yt-video-grid">
+                ${ytVideos.map((v) => renderYouTubeVideoCard(v, { showImport: true })).join("")}
+              </div>
+            ` : `<p class="form-hint" style="margin:14px 0 0;">No public videos were found on this channel yet. Click <strong>Sync videos</strong> after uploading.</p>`}
+          ` : `
+            <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-accent" id="yt-connect-btn">
+                <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#FFFFFF" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.3 31.3 0 0 0 0 12a31.3 31.3 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.3 31.3 0 0 0 24 12a31.3 31.3 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.2 3.6-6.2 3.6Z"/>
+                </svg>
+                Verify real YouTube channel
+              </button>
+              <span class="form-hint">Collab only requests read-only channel &amp; video access. Never asks for passwords.</span>
+            </div>
+          `}
+        </div>
+
         <div class="card">
-          <h2 style="margin:0 0 6px;font-size:17px;">Social accounts</h2>
-          <p class="form-hint" style="margin:0 0 14px;">Link profiles manually so collaborators can view your work. Manual links are marked <strong>Linked</strong> (never falsely marked verified or OAuth-connected).</p>
+          <h2 style="margin:0 0 6px;font-size:17px;">Other social links</h2>
+          <p class="form-hint" style="margin:0 0 14px;">Link other profiles manually so collaborators can view your work. Manual links are marked <strong>Linked</strong> (never falsely marked verified).</p>
           <form id="soc-add-form" style="margin-bottom:16px;">
             <div class="form-row">
               <div class="form-group">
@@ -256,9 +339,9 @@ export async function renderSettings(container, initialSection = "account") {
           ${accounts.length ? accounts.map((a) => `
             <div class="mini-user-row">
               <div class="mini-user-info">
-                <div class="mini-user-name">${esc(SOCIAL_PLATFORMS.find((p) => p.id === a.platform)?.label || a.platform)} — ${esc(a.username)}</div>
+                <div class="mini-user-name">${esc(SOCIAL_PLATFORMS.find((p) => p.id === a.platform)?.label || a.platform)} — ${esc(a.username || a.title)}</div>
                 <div class="meta-line">
-                  <span>${a.verified ? "Verified" : a.status === "connected" ? "Connected" : "Linked"}</span>
+                  <span class="${a.verified ? "meta-success" : ""}">${a.verified ? "Verified (Google OAuth)" : a.status === "connected" ? "Connected" : "Linked"}</span>
                   <span class="meta-sep">·</span>
                   <a class="rich-link" href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener noreferrer">Open</a>
                 </div>
@@ -270,18 +353,99 @@ export async function renderSettings(container, initialSection = "account") {
 
         <div class="card">
           <h3 style="margin:0 0 8px;font-size:16px;">Official OAuth connections</h3>
-          <p class="form-hint" style="margin:0 0 12px;">Collab never asks for your social media password. Official verified OAuth connections require approved developer credentials and a secure backend token exchange.</p>
+          <p class="form-hint" style="margin:0 0 12px;">Collab never asks for your social media password. YouTube verification uses Google OAuth + YouTube Data API v3 directly; other platforms await approved developer credentials.</p>
           ${SOCIAL_PLATFORMS.map((p) => `
             <div class="mini-user-row">
               <div class="mini-user-info">
                 <div class="mini-user-name">${esc(p.label)}</div>
                 <div class="form-hint">${esc(p.oauthNote)}</div>
               </div>
-              <span class="meta-warning" style="font-size:12px;">Awaiting config</span>
+              <span class="${p.oauthReady ? "meta-success" : "meta-warning"}" style="font-size:12px;font-weight:600;">${p.oauthReady ? (verifiedYT && p.id === "youtube" ? "Connected" : "Ready") : "Awaiting config"}</span>
             </div>
           `).join("")}
         </div>
       `;
+
+      const ytStatus = body.querySelector("#yt-status-box");
+      const showYtError = (res) => {
+        ytStatus.innerHTML = `
+          <div class="notice-bar ${res.setupRequired ? "notice-warning" : "notice-danger"}">
+            <div>
+              <strong>${res.setupRequired ? "One-time Google Cloud setup needed" : "Verification failed"}</strong>
+              <div style="margin-top:4px;">${esc(res.error)}</div>
+            </div>
+          </div>
+        `;
+      };
+
+      body.querySelector("#yt-connect-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Connecting with Google...";
+        ytStatus.innerHTML = "";
+        const res = await connectAndVerifyYouTube();
+        if (res.ok) {
+          toast(`Verified "${res.channel.title}" and synced ${res.videos.length} real video${res.videos.length === 1 ? "" : "s"}!`, "success", 5000);
+          drawSection();
+        } else {
+          showYtError(res);
+          btn.disabled = false;
+          btn.textContent = "Verify real YouTube channel";
+        }
+      });
+
+      body.querySelector("#yt-sync-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = "Syncing...";
+        ytStatus.innerHTML = "";
+        const res = await syncYouTubeChannelVideos(verifiedYT);
+        if (res.ok) {
+          toast(`Synced ${res.videos.length} video${res.videos.length === 1 ? "" : "s"} from ${res.channel.title}.`, "success");
+          drawSection();
+        } else {
+          showYtError(res);
+          btn.disabled = false;
+          btn.textContent = "Sync videos";
+        }
+      });
+
+      body.querySelector("#yt-disconnect-btn")?.addEventListener("click", async () => {
+        const ok = await confirmDialog({
+          title: "Disconnect YouTube channel?",
+          message: "This removes your verified YouTube badge from your profile. Posts already shared to the feed will stay.",
+          confirmLabel: "Disconnect",
+          danger: true
+        });
+        if (!ok) return;
+        await disconnectYouTubeChannel(verifiedYT.id);
+        toast("YouTube channel disconnected.", "info");
+        drawSection();
+      });
+
+      const videoById = new Map(ytVideos.map((v) => [v.videoId, v]));
+      body.querySelectorAll("[data-yt-play]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const v = videoById.get(btn.dataset.ytPlay);
+          if (v) openYouTubePlayerModal(v);
+        });
+      });
+      body.querySelectorAll("[data-yt-import]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const v = videoById.get(btn.dataset.ytImport);
+          if (!v) return;
+          btn.disabled = true;
+          btn.textContent = "Sharing...";
+          try {
+            await importYouTubeVideoToFeed(v);
+            btn.textContent = "Shared";
+          } catch (err) {
+            toast(err.message, "error");
+            btn.disabled = false;
+            btn.textContent = "Share to feed";
+          }
+        });
+      });
 
       body.querySelector("#soc-add-form").addEventListener("submit", async (e) => {
         e.preventDefault();

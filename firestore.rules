@@ -19,6 +19,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.admin == true;
     }
 
+    function hasGoogleIdentity() {
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'google.com' ||
+        ('google.com' in request.auth.token.firebase.identities)
+      );
+    }
+
     function isNotBanned() {
       return isSignedIn() && (
         !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
@@ -117,10 +124,14 @@ service cloud.firestore {
 
       allow update: if isAdmin() || (
         isOwner(userId)
-        // Prevent self-escalation of role, status, or verification flags
+        // Prevent self-escalation of role, status, or platform verified badge
         && request.resource.data.role == resource.data.role
         && request.resource.data.status == resource.data.status
         && request.resource.data.isVerified == resource.data.isVerified
+        // emailVerified may only be set to true when the Firebase Auth token proves it
+        && (!('emailVerified' in request.resource.data)
+          || request.resource.data.emailVerified == resource.data.get('emailVerified', false)
+          || (request.resource.data.emailVerified == true && request.auth.token.email_verified == true))
       ) || (
         // Allow counter-only updates from follow/connection/post interactions
         isActiveUser()
@@ -152,6 +163,12 @@ service cloud.firestore {
         allow read: if isSignedIn();
         allow create, update, delete: if isOwner(userId) || isAdmin();
       }
+
+      // Synced real YouTube videos from verified channel
+      match /youtubeVideos/{videoId} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if isOwner(userId) || isAdmin();
+      }
     }
 
     // Unique Username Index (document id = lowercase username)
@@ -165,18 +182,34 @@ service cloud.firestore {
       allow update: if false;
     }
 
-    // Social Accounts (manual links vs verified OAuth)
+    // Social Accounts (manual links vs verified Google OAuth YouTube)
     match /socialAccounts/{accountId} {
       allow read: if isSignedIn();
       allow create: if isActiveUser()
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.status in ['linked', 'pending']
-        && (!('verified' in request.resource.data) || request.resource.data.verified == false);
+        && (
+          (request.resource.data.status in ['linked', 'pending']
+            && (!('verified' in request.resource.data) || request.resource.data.verified == false))
+          || (request.resource.data.platform == 'youtube'
+            && request.resource.data.status == 'connected'
+            && request.resource.data.verified == true
+            && request.resource.data.verifiedVia == 'google_oauth'
+            && request.resource.data.channelId is string
+            && hasGoogleIdentity())
+        );
       allow update: if isAdmin() || (
         isOwner(resource.data.userId)
         && request.resource.data.userId == resource.data.userId
-        && request.resource.data.verified == resource.data.verified
-        && request.resource.data.status in ['linked', 'pending']
+        && (
+          (request.resource.data.verified == resource.data.verified
+            && request.resource.data.status in ['linked', 'pending'])
+          || (request.resource.data.platform == 'youtube'
+            && request.resource.data.status == 'connected'
+            && request.resource.data.verified == true
+            && request.resource.data.verifiedVia == 'google_oauth'
+            && request.resource.data.channelId is string
+            && hasGoogleIdentity())
+        )
       );
       allow delete: if isOwner(resource.data.userId) || isAdmin();
     }

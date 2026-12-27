@@ -12,6 +12,10 @@ import {
 } from "./utils.js";
 import { createNotification } from "./notifications.js";
 import { renderPostCard } from "./feed.js";
+import {
+  getSyncedYouTubeVideos, syncYouTubeChannelVideos, importYouTubeVideoToFeed,
+  openYouTubePlayerModal, renderYouTubeVideoCard
+} from "./youtube.js";
 
 export async function toggleFollow(targetUid) {
   if (!state.user || !targetUid || targetUid === state.user.uid) return false;
@@ -241,6 +245,7 @@ export async function renderProfile(container, identifier = null) {
 
   const socialSnap = await getDocs(query(collection(db, "socialAccounts"), where("userId", "==", targetUid))).catch(() => ({ docs: [] }));
   const socials = socialSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const verifiedYT = socials.find((s) => s.platform === "youtube" && s.verified && s.status === "connected") || null;
 
   let activeTab = "posts";
 
@@ -276,7 +281,14 @@ export async function renderProfile(container, identifier = null) {
             </div>
           </div>
 
-          <h1 class="profile-name">${esc(profile.displayName)} ${profile.isVerified ? `<span class="meta-accent" title="Verified" style="font-size:13px;">· Verified</span>` : ""}</h1>
+          <h1 class="profile-name">
+            ${esc(profile.displayName)}
+            ${(profile.isVerified || profile.emailVerified || verifiedYT) ? `
+              <span class="verified-chip" title="${verifiedYT ? "Verified YouTube channel" : profile.isVerified ? "Verified creator" : "Verified email"}" style="font-size:11px;padding:2px 8px;vertical-align:middle;margin-left:6px;">
+                ${icon("check", "icon-sm")} ${verifiedYT ? "YouTube Verified" : "Verified"}
+              </span>
+            ` : ""}
+          </h1>
           <div class="meta-line" style="margin-top:4px;">
             <span>@${esc(profile.username || "creator")}</span>
             ${profile.showLocation !== false && profile.country ? `<span class="meta-sep">·</span><span>${esc(profile.city ? `${profile.city}, ${profile.country}` : profile.country)}</span>` : ""}
@@ -449,17 +461,89 @@ export async function renderProfile(container, identifier = null) {
           .map((d) => ({ id: d.id, ...d.data() }))
           .filter((p) => isMe || p.visibility === "public" || (p.visibility === "followers" && isFollowing) || (p.visibility === "connections" && connState.status === "connected"));
 
-        if (!posts.length) {
+        const ytVideos = activeTab === "videos" && verifiedYT ? await getSyncedYouTubeVideos(targetUid, 12) : [];
+
+        if (!posts.length && !ytVideos.length) {
           tabBody.innerHTML = `
             <div class="empty-state">
               <span class="empty-icon">${icon(activeTab === "videos" ? "video" : "edit")}</span>
               <h3>No ${activeTab} yet</h3>
-              <p>${isMe ? `Share your first ${activeTab === "videos" ? "video" : "post"} to introduce yourself to the community.` : "This creator has not shared anything here yet."}</p>
+              <p>${isMe ? (activeTab === "videos" ? "Upload a video or verify your real YouTube channel in Settings to pull in your videos automatically." : "Share your first post to introduce yourself to the community.") : "This creator has not shared anything here yet."}</p>
+              ${isMe && activeTab === "videos" ? `<button type="button" class="btn btn-accent btn-sm" onclick="location.hash='#settings/social'">Verify YouTube channel</button>` : ""}
             </div>
           `;
           return;
         }
-        tabBody.innerHTML = posts.map((p) => renderPostCard(p, profile)).join("");
+
+        let ytSectionHtml = "";
+        if (activeTab === "videos" && ytVideos.length) {
+          ytSectionHtml = `
+            <div class="card" style="margin-bottom:14px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  ${verifiedYT.thumbnailUrl ? `<img src="${esc(safeUrl(verifiedYT.thumbnailUrl))}" alt="" class="yt-channel-avatar" style="width:36px;height:36px;" referrerpolicy="no-referrer" />` : ""}
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <a href="${esc(safeUrl(verifiedYT.url))}" target="_blank" rel="noopener noreferrer">${esc(verifiedYT.title || verifiedYT.username)}</a>
+                      <span class="verified-chip" style="font-size:10.5px;padding:1px 7px;">${icon("check", "icon-sm")} Verified</span>
+                    </div>
+                    <div class="meta-line">
+                      ${verifiedYT.subscriberCount !== null && verifiedYT.subscriberCount !== undefined ? `<span>${formatCount(verifiedYT.subscriberCount)} subscribers</span><span class="meta-sep">·</span>` : ""}
+                      <span>${ytVideos.length} synced videos</span>
+                    </div>
+                  </div>
+                </div>
+                ${isMe ? `<button type="button" class="btn btn-secondary btn-sm" id="prof-yt-sync">${icon("repost", "icon-sm")} Sync</button>` : ""}
+              </div>
+              <div class="yt-video-grid">
+                ${ytVideos.map((v) => renderYouTubeVideoCard(v, { showImport: isMe })).join("")}
+              </div>
+            </div>
+          `;
+        }
+
+        tabBody.innerHTML = ytSectionHtml + posts.map((p) => renderPostCard(p, profile)).join("");
+
+        if (ytVideos.length) {
+          const vMap = new Map(ytVideos.map((v) => [v.videoId, v]));
+          tabBody.querySelectorAll("[data-yt-play]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const v = vMap.get(btn.dataset.ytPlay);
+              if (v) openYouTubePlayerModal(v);
+            });
+          });
+          tabBody.querySelectorAll("[data-yt-import]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const v = vMap.get(btn.dataset.ytImport);
+              if (!v) return;
+              btn.disabled = true;
+              btn.textContent = "Sharing...";
+              try {
+                await importYouTubeVideoToFeed(v);
+                btn.textContent = "Shared";
+              } catch (err) {
+                toast(err.message, "error");
+                btn.disabled = false;
+                btn.textContent = "Share to feed";
+              }
+            });
+          });
+          tabBody.querySelector("#prof-yt-sync")?.addEventListener("click", async (e) => {
+            const btn = e.currentTarget;
+            btn.disabled = true;
+            btn.textContent = "Syncing...";
+            const res = await syncYouTubeChannelVideos(verifiedYT);
+            if (res.ok) {
+              toast(`Synced ${res.videos.length} videos from YouTube.`, "success");
+              loadTab();
+            } else {
+              toast(res.error, "error");
+              btn.disabled = false;
+              btn.textContent = "Sync";
+            }
+          });
+        }
+
         // Attach interactive listeners using feed helper via custom event
         tabBody.querySelectorAll("[data-post-id]").forEach((card) => {
           card.addEventListener("post-deleted", () => card.remove());
@@ -551,15 +635,18 @@ export async function renderProfile(container, identifier = null) {
               <h3 style="margin:0 0 12px;font-size:16px;">Social accounts</h3>
               ${socials.length ? socials.map((s) => `
                 <div class="mini-user-row">
+                  ${s.platform === "youtube" && s.thumbnailUrl ? `<img src="${esc(safeUrl(s.thumbnailUrl))}" alt="${esc(s.title || s.username)}" class="yt-channel-avatar" style="width:40px;height:40px;" referrerpolicy="no-referrer" />` : ""}
                   <div class="mini-user-info">
-                    <div class="mini-user-name">${esc(SOCIAL_PLATFORMS.find((p) => p.id === s.platform)?.label || s.platform)} — ${esc(s.username)}</div>
+                    <div class="mini-user-name">${esc(SOCIAL_PLATFORMS.find((p) => p.id === s.platform)?.label || s.platform)} — ${esc(s.title || s.username)}</div>
                     <div class="meta-line">
-                      <span>${s.verified ? "Verified" : s.status === "connected" ? "Connected" : "Linked (unverified)"}</span>
-                      ${safeUrl(s.url) ? `<span class="meta-sep">·</span><a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" class="rich-link">Open profile</a>` : ""}
+                      <span class="${s.verified ? "meta-success" : ""}">${s.verified ? "Verified via Google OAuth" : s.status === "connected" ? "Connected" : "Linked (unverified)"}</span>
+                      ${s.platform === "youtube" && s.subscriberCount !== null && s.subscriberCount !== undefined ? `<span class="meta-sep">·</span><span>${formatCount(s.subscriberCount)} subscribers</span>` : ""}
+                      ${s.platform === "youtube" && s.videoCount ? `<span class="meta-sep">·</span><span>${formatCount(s.videoCount)} videos</span>` : ""}
+                      ${safeUrl(s.url) ? `<span class="meta-sep">·</span><a href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer" class="rich-link">Open channel</a>` : ""}
                     </div>
                   </div>
                 </div>
-              `).join("") : `<p class="form-hint" style="margin:0;">No social accounts linked yet.${isMe ? ` <button type="button" class="inline-link" onclick="location.hash='#settings/social'">Add accounts in Settings</button>` : ""}</p>`}
+              `).join("") : `<p class="form-hint" style="margin:0;">No social accounts linked yet.${isMe ? ` <button type="button" class="inline-link" onclick="location.hash='#settings/social'">Verify YouTube in Settings</button>` : ""}</p>`}
             </div>
           ` : ""}
         `;

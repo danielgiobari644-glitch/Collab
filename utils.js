@@ -46,7 +46,7 @@ export const COMMUNITY_CATEGORIES = [
 ];
 
 export const SOCIAL_PLATFORMS = [
-  { id: "youtube", label: "YouTube", placeholder: "https://youtube.com/@handle", oauthReady: false, oauthNote: "Requires Google OAuth Client ID and YouTube Data API v3 verification." },
+  { id: "youtube", label: "YouTube", placeholder: "https://youtube.com/@handle", oauthReady: true, oauthNote: "Connect via Google OAuth (youtube.readonly scope) to verify channel ownership and sync real uploads." },
   { id: "tiktok", label: "TikTok", placeholder: "https://tiktok.com/@handle", oauthReady: false, oauthNote: "Requires TikTok Developer app approval and OAuth Login Kit credentials." },
   { id: "instagram", label: "Instagram", placeholder: "https://instagram.com/handle", oauthReady: false, oauthNote: "Requires Meta App Review and Instagram Graph API OAuth backend." },
   { id: "facebook", label: "Facebook", placeholder: "https://facebook.com/handle", oauthReady: false, oauthNote: "Requires Meta App OAuth credentials and backend token exchange." },

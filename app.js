@@ -1,0 +1,482 @@
+// Collab — Application Bootstrapper, SPA Router, Shell, PWA Install & Presence
+import {
+  auth, db, state, doc, getDoc, getDocs, setDoc, collection, query, where,
+  orderBy, limit, onAuthStateChanged, serverTimestamp, clearRouteListeners,
+  clearGlobalListeners
+} from "./firebase.js";
+import {
+  BRAND_LOGO_URL, esc, renderAvatar, icon, toast, openModal,
+  navigate, parseRoute
+} from "./utils.js";
+import { renderAuthScreen, renderOnboarding, logoutUser } from "./auth.js";
+import { renderHomeFeed, renderVideosFeed, renderPostDetail, openPostComposer } from "./feed.js";
+import { renderDiscover } from "./discover.js";
+import { renderProfile, acceptConnectionRequest, declineConnectionRequest } from "./profile.js";
+import { renderMessaging, startGlobalMessagingListeners } from "./messaging.js";
+import {
+  renderCollaborations, renderOpportunityDetail, renderProjects, renderProjectDetail,
+  openCreateOpportunityModal, openCreateProjectModal
+} from "./collaboration.js";
+import { renderCommunities, renderCommunityDetail, openCreateCommunityModal } from "./communities.js";
+import { renderNotifications, startNotificationBadgeListener } from "./notifications.js";
+import { renderSettings, renderSaved, renderHelp, applyTheme } from "./settings.js";
+import { renderAdmin, checkAdminClaim } from "./admin.js";
+
+// ============================================================
+// Theme, Offline & PWA Install Handling
+// ============================================================
+try {
+  const savedTheme = localStorage.getItem("collab_theme") || "dark";
+  applyTheme(savedTheme);
+} catch {
+  applyTheme("dark");
+}
+
+let deferredInstallPrompt = null;
+const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  renderChrome();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  toast("Collab installed on your device.", "success");
+  renderChrome();
+});
+
+async function triggerInstall() {
+  if (deferredInstallPrompt) {
+    await deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === "accepted") deferredInstallPrompt = null;
+    renderChrome();
+    return;
+  }
+  if (isIOS && !isStandalone) {
+    openModal({
+      title: "Install Collab on iPhone / iPad",
+      size: "sm",
+      body: `
+        <p style="font-size:14px;line-height:1.6;margin:0;color:var(--text-secondary);">
+          1. Tap the <strong>Share</strong> button in Safari's toolbar.<br>
+          2. Scroll down and tap <strong>Add to Home Screen</strong>.<br>
+          3. Tap <strong>Add</strong> to launch Collab like a native app.
+        </p>
+      `
+    });
+  }
+}
+
+// Register service worker & update banner
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").then((reg) => {
+      reg.addEventListener("updatefound", () => {
+        const next = reg.installing;
+        if (!next) return;
+        next.addEventListener("statechange", () => {
+          if (next.state === "installed" && navigator.serviceWorker.controller) {
+            const banner = document.getElementById("update-banner");
+            if (banner) {
+              banner.hidden = false;
+              document.getElementById("update-reload-btn")?.addEventListener("click", () => {
+                next.postMessage({ type: "SKIP_WAITING" });
+                window.location.reload();
+              });
+            }
+          }
+        });
+      });
+    }).catch(() => {});
+  });
+}
+
+// Online / offline connectivity banner
+function syncOnlineStatus() {
+  const b = document.getElementById("offline-banner");
+  if (b) b.hidden = navigator.onLine;
+}
+window.addEventListener("online", syncOnlineStatus);
+window.addEventListener("offline", syncOnlineStatus);
+syncOnlineStatus();
+
+// ============================================================
+// Shell Chrome (Sidebar, Mobile Top Bar, Bottom Nav, Right Panel)
+// ============================================================
+function openCreateMenu() {
+  openModal({
+    title: "Create",
+    size: "sm",
+    body: `
+      <div class="create-menu-grid">
+        <button type="button" class="create-menu-card" data-cm="post">
+          ${icon("edit")}
+          <strong>Post</strong>
+          <span>Text or image update</span>
+        </button>
+        <button type="button" class="create-menu-card" data-cm="video">
+          ${icon("video")}
+          <strong>Video</strong>
+          <span>Share short or full video</span>
+        </button>
+        <button type="button" class="create-menu-card" data-cm="opportunity">
+          ${icon("briefcase")}
+          <strong>Opportunity</strong>
+          <span>Find collaborators</span>
+        </button>
+        <button type="button" class="create-menu-card" data-cm="project">
+          ${icon("folder")}
+          <strong>Project</strong>
+          <span>Start a shared workspace</span>
+        </button>
+        <button type="button" class="create-menu-card" data-cm="community">
+          ${icon("users")}
+          <strong>Community</strong>
+          <span>Gather a creator group</span>
+        </button>
+      </div>
+    `,
+    onMount: (el, close) => {
+      el.querySelectorAll("[data-cm]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const kind = btn.dataset.cm;
+          close();
+          if (kind === "post") openPostComposer({ defaultType: "text", onPublished: () => handleRoute() });
+          else if (kind === "video") openPostComposer({ defaultType: "video", onPublished: () => handleRoute() });
+          else if (kind === "opportunity") openCreateOpportunityModal();
+          else if (kind === "project") openCreateProjectModal();
+          else if (kind === "community") openCreateCommunityModal();
+        });
+      });
+    }
+  });
+}
+
+function updateBadgeDOM() {
+  const nBadge = state.unreadNotifications > 0 ? `<span class="nav-count">${state.unreadNotifications > 99 ? "99+" : state.unreadNotifications}</span>` : "";
+  const mBadge = state.unreadMessages > 0 ? `<span class="nav-count">${state.unreadMessages > 99 ? "99+" : state.unreadMessages}</span>` : "";
+  document.querySelectorAll("[data-badge='notif']").forEach((el) => { el.innerHTML = nBadge; });
+  document.querySelectorAll("[data-badge='chat']").forEach((el) => { el.innerHTML = mBadge; });
+}
+
+function renderChrome() {
+  if (!state.user || !state.profile) return;
+  const route = parseRoute().name;
+  const isActive = (names) => names.includes(route);
+  const canShowInstall = !isStandalone && (deferredInstallPrompt || isIOS);
+
+  const sidebar = document.getElementById("sidebar");
+  sidebar.innerHTML = `
+    <div class="sidebar-brand">
+      <a href="#home" class="brand-lockup">
+        <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" />
+        <span class="brand-wordmark">Collab</span>
+      </a>
+    </div>
+
+    <nav class="sidebar-nav">
+      <a href="#home" class="nav-item ${isActive(["home", "post"]) ? "active" : ""}">${icon("home")} <span>Home</span></a>
+      <a href="#discover" class="nav-item ${isActive(["discover"]) ? "active" : ""}">${icon("compass")} <span>Discover</span></a>
+      <a href="#videos" class="nav-item ${isActive(["videos"]) ? "active" : ""}">${icon("play")} <span>Videos</span></a>
+      <a href="#chats" class="nav-item ${isActive(["chats"]) ? "active" : ""}">${icon("chat")} <span>Chats</span> <span data-badge="chat"></span></a>
+      <a href="#notifications" class="nav-item ${isActive(["notifications"]) ? "active" : ""}">${icon("bell")} <span>Notifications</span> <span data-badge="notif"></span></a>
+      <a href="#profile" class="nav-item ${isActive(["profile"]) ? "active" : ""}">${icon("user")} <span>Profile</span></a>
+
+      <button type="button" class="btn btn-accent btn-block sidebar-create-btn" id="sb-create-btn">${icon("plus", "icon-sm")} Create</button>
+
+      <div class="sidebar-section-label">Explore</div>
+      <a href="#communities" class="nav-item ${isActive(["communities", "community"]) ? "active" : ""}">${icon("users")} <span>Communities</span></a>
+      <a href="#collaborations" class="nav-item ${isActive(["collaborations", "opportunity"]) ? "active" : ""}">${icon("briefcase")} <span>Collaborations</span></a>
+      <a href="#projects" class="nav-item ${isActive(["projects", "project"]) ? "active" : ""}">${icon("folder")} <span>Projects</span></a>
+      <a href="#saved" class="nav-item ${isActive(["saved"]) ? "active" : ""}">${icon("bookmark")} <span>Saved</span></a>
+      <a href="#settings" class="nav-item ${isActive(["settings"]) ? "active" : ""}">${icon("settings")} <span>Settings</span></a>
+      <a href="#help" class="nav-item ${isActive(["help"]) ? "active" : ""}">${icon("help")} <span>Help &amp; support</span></a>
+      ${state.isAdmin ? `<a href="#admin" class="nav-item ${isActive(["admin"]) ? "active" : ""}">${icon("shield")} <span>Admin</span></a>` : ""}
+    </nav>
+
+    <div class="sidebar-footer">
+      ${canShowInstall ? `<button type="button" class="btn btn-secondary btn-sm btn-block" id="sb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
+      <a href="#profile" class="sidebar-profile-row">
+        ${renderAvatar(state.profile, "avatar-sm")}
+        <div class="sidebar-profile-meta">
+          <div class="sidebar-profile-name">${esc(state.profile.displayName || "Creator")}</div>
+          <div class="sidebar-profile-handle">@${esc(state.profile.username || "creator")}</div>
+        </div>
+      </a>
+    </div>
+  `;
+
+  sidebar.querySelector("#sb-create-btn")?.addEventListener("click", openCreateMenu);
+  sidebar.querySelector("#sb-install-btn")?.addEventListener("click", triggerInstall);
+
+  // Mobile Topbar
+  const topbar = document.getElementById("mobile-topbar");
+  topbar.innerHTML = `
+    <a href="#home" class="brand-lockup">
+      <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" style="width:30px;height:30px;" />
+      <span class="brand-wordmark" style="font-size:16px;">Collab</span>
+    </a>
+    <div class="mobile-topbar-actions">
+      <button type="button" class="icon-btn" id="mb-menu-btn" aria-label="More destinations">${icon("menu", "icon-sm")}</button>
+      <a href="#notifications" class="icon-btn mobile-icon-badge" aria-label="Notifications">${icon("bell", "icon-sm")}<span data-badge="notif"></span></a>
+    </div>
+  `;
+  topbar.querySelector("#mb-menu-btn")?.addEventListener("click", () => {
+    openModal({
+      title: "Collab menu",
+      size: "sm",
+      body: `
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <a href="#videos" class="nav-item" data-mc>${icon("play")} Videos</a>
+          <a href="#communities" class="nav-item" data-mc>${icon("users")} Communities</a>
+          <a href="#collaborations" class="nav-item" data-mc>${icon("briefcase")} Collaborations</a>
+          <a href="#projects" class="nav-item" data-mc>${icon("folder")} Projects</a>
+          <a href="#saved" class="nav-item" data-mc>${icon("bookmark")} Saved</a>
+          <a href="#settings" class="nav-item" data-mc>${icon("settings")} Settings</a>
+          <a href="#help" class="nav-item" data-mc>${icon("help")} Help &amp; support</a>
+          ${state.isAdmin ? `<a href="#admin" class="nav-item" data-mc>${icon("shield")} Admin</a>` : ""}
+          ${canShowInstall ? `<button type="button" class="btn btn-secondary btn-block" id="mb-install-btn">${icon("download", "icon-sm")} Install app</button>` : ""}
+          <button type="button" class="btn btn-outline-danger btn-block" id="mb-logout-btn">${icon("logout", "icon-sm")} Sign out</button>
+        </div>
+      `,
+      onMount: (el, close) => {
+        el.querySelectorAll("[data-mc]").forEach((a) => a.addEventListener("click", close));
+        el.querySelector("#mb-install-btn")?.addEventListener("click", () => { close(); triggerInstall(); });
+        el.querySelector("#mb-logout-btn")?.addEventListener("click", () => { close(); logoutUser(); });
+      }
+    });
+  });
+
+  // Mobile Bottom 5-Tab Nav
+  const bnav = document.getElementById("mobile-bottom-nav");
+  bnav.innerHTML = `
+    <a href="#home" class="bottom-nav-btn ${isActive(["home", "post", "videos"]) ? "active" : ""}">${icon("home")} <span>Home</span></a>
+    <a href="#discover" class="bottom-nav-btn ${isActive(["discover"]) ? "active" : ""}">${icon("compass")} <span>Discover</span></a>
+    <button type="button" class="bottom-nav-btn" id="mb-create-btn" aria-label="Create"><span class="bottom-create-circle">${icon("plus", "icon-sm")}</span><span>Create</span></button>
+    <a href="#chats" class="bottom-nav-btn ${isActive(["chats"]) ? "active" : ""}">${icon("chat")} <span>Chats</span><span data-badge="chat"></span></a>
+    <a href="#profile" class="bottom-nav-btn ${isActive(["profile"]) ? "active" : ""}">${icon("user")} <span>Profile</span></a>
+  `;
+  bnav.querySelector("#mb-create-btn")?.addEventListener("click", openCreateMenu);
+
+  updateBadgeDOM();
+}
+
+async function renderRightPanel() {
+  const panel = document.getElementById("right-panel");
+  if (!panel || !state.user) return;
+  panel.innerHTML = `
+    <div class="panel-card" id="rp-requests" hidden></div>
+    <div class="panel-card">
+      <div class="panel-title"><span>Suggested creators</span><a href="#discover" class="panel-link">See all</a></div>
+      <div id="rp-creators"><div class="form-hint">Loading...</div></div>
+    </div>
+    <div class="panel-card">
+      <div class="panel-title"><span>Open collaborations</span><a href="#collaborations" class="panel-link">Browse</a></div>
+      <div id="rp-opps"><div class="form-hint">Loading...</div></div>
+    </div>
+  `;
+
+  try {
+    // Pending incoming connection requests
+    const reqSnap = await getDocs(query(collection(db, "connectionRequests"), where("toId", "==", state.user.uid), where("status", "==", "pending"), limit(4)));
+    if (!reqSnap.empty) {
+      const box = panel.querySelector("#rp-requests");
+      box.hidden = false;
+      const items = await Promise.all(reqSnap.docs.map(async (d) => {
+        const uSnap = await getDoc(doc(db, "users", d.data().fromId));
+        return uSnap.exists() ? { fromId: d.data().fromId, ...uSnap.data() } : null;
+      }));
+      box.innerHTML = `
+        <div class="panel-title"><span>Connection requests</span></div>
+        ${items.filter(Boolean).map((u) => `
+          <div class="mini-user-row">
+            ${renderAvatar(u, "avatar-xs")}
+            <div class="mini-user-info">
+              <div class="mini-user-name"><a href="#profile/${esc(u.uid)}">${esc(u.displayName)}</a></div>
+              <div style="display:flex;gap:6px;margin-top:4px;">
+                <button type="button" class="btn btn-primary btn-sm" style="min-height:26px;padding:0 10px;font-size:12px;" data-rp-acc="${esc(u.uid)}">Accept</button>
+                <button type="button" class="btn btn-ghost btn-sm" style="min-height:26px;padding:0 8px;font-size:12px;" data-rp-dec="${esc(u.uid)}">Decline</button>
+              </div>
+            </div>
+          </div>
+        `).join("")}
+      `;
+      box.querySelectorAll("[data-rp-acc]").forEach((b) => b.addEventListener("click", async () => { await acceptConnectionRequest(b.dataset.rpAcc); renderRightPanel(); }));
+      box.querySelectorAll("[data-rp-dec]").forEach((b) => b.addEventListener("click", async () => { await declineConnectionRequest(b.dataset.rpDec); renderRightPanel(); }));
+    }
+
+    // Real suggested creators
+    const cSnap = await getDocs(query(collection(db, "users"), orderBy("createdAt", "desc"), limit(8)));
+    const creators = cSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((u) => u.uid !== state.user.uid && !state.blockedIds.has(u.uid)).slice(0, 4);
+    panel.querySelector("#rp-creators").innerHTML = creators.length ? creators.map((u) => `
+      <a href="#profile/${esc(u.uid)}" class="mini-user-row">
+        ${renderAvatar(u, "avatar-sm")}
+        <div class="mini-user-info">
+          <div class="mini-user-name">${esc(u.displayName)}</div>
+          <div class="meta-line">@${esc(u.username)}</div>
+        </div>
+      </a>
+    `).join("") : `<p class="form-hint" style="margin:0;">Invite friends to grow the creator network.</p>`;
+
+    // Real open opportunities
+    const oSnap = await getDocs(query(collection(db, "opportunities"), where("status", "==", "open"), orderBy("createdAt", "desc"), limit(3)));
+    const opps = oSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    panel.querySelector("#rp-opps").innerHTML = opps.length ? opps.map((o) => `
+      <a href="#opportunity/${esc(o.id)}" class="mini-user-row" style="display:block;">
+        <div class="mini-user-name">${esc(o.title)}</div>
+        <div class="meta-line">${esc(o.category)} · <span class="meta-accent">${esc(o.paymentType)}</span></div>
+      </a>
+    `).join("") : `<p class="form-hint" style="margin:0;">No open opportunities yet.</p>`;
+  } catch {
+    // Panel errors should not block main view
+  }
+}
+
+// ============================================================
+// SPA Router
+// ============================================================
+async function handleRoute() {
+  if (!state.user || !state.profile?.onboardingCompleted) return;
+  clearRouteListeners();
+
+  const route = parseRoute();
+  const main = document.getElementById("main-content");
+  const shell = document.getElementById("app-shell");
+  const wideRoutes = ["chats", "discover", "collaborations", "projects", "project", "communities", "settings", "admin"];
+  shell.classList.toggle("wide-mode", wideRoutes.includes(route.name));
+
+  renderChrome();
+  window.scrollTo({ top: 0, behavior: "instant" });
+
+  switch (route.name) {
+    case "home": return renderHomeFeed(main);
+    case "videos": return renderVideosFeed(main);
+    case "post": return renderPostDetail(main, route.param);
+    case "discover": return renderDiscover(main, route.params);
+    case "profile": return renderProfile(main, route.param);
+    case "chats": return renderMessaging(main, route.param, route.params);
+    case "notifications": return renderNotifications(main);
+    case "communities": return renderCommunities(main);
+    case "community": return renderCommunityDetail(main, route.param);
+    case "collaborations": return renderCollaborations(main);
+    case "opportunity": return renderOpportunityDetail(main, route.param);
+    case "projects": return renderProjects(main);
+    case "project": return renderProjectDetail(main, route.param);
+    case "saved": return renderSaved(main);
+    case "settings": return renderSettings(main, route.param || "account");
+    case "help": return renderHelp(main);
+    case "admin": return renderAdmin(main);
+    default: return renderHomeFeed(main);
+  }
+}
+
+window.addEventListener("hashchange", handleRoute);
+
+// ============================================================
+// Auth Boot Sequence & Presence
+// ============================================================
+async function loadUserSessionData(user) {
+  const [profSnap, privSnap, followSnap, blockSnap] = await Promise.all([
+    getDoc(doc(db, "users", user.uid)),
+    getDoc(doc(db, "users", user.uid, "private", "settings")).catch(() => null),
+    getDocs(query(collection(db, "follows"), where("followerId", "==", user.uid), limit(500))).catch(() => ({ docs: [] })),
+    getDocs(query(collection(db, "blocks"), where("blockerId", "==", user.uid), limit(200))).catch(() => ({ docs: [] }))
+  ]);
+
+  state.profile = profSnap.exists() ? { id: profSnap.id, ...profSnap.data() } : null;
+  state.privateSettings = privSnap && privSnap.exists() ? privSnap.data() : {};
+  state.followedIds = new Set(followSnap.docs.map((d) => d.data().targetId));
+  state.blockedIds = new Set(blockSnap.docs.map((d) => d.data().blockedId));
+
+  if (state.privateSettings.theme) applyTheme(state.privateSettings.theme);
+  await checkAdminClaim();
+}
+
+function setPresence(online) {
+  if (!state.user || state.profile?.showActivity === false) return;
+  setDoc(doc(db, "userPresence", state.user.uid), {
+    online,
+    lastSeen: serverTimestamp()
+  }, { merge: true }).catch(() => {});
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (state.user) setPresence(document.visibilityState === "visible");
+});
+window.addEventListener("beforeunload", () => {
+  if (state.user) setPresence(false);
+});
+
+onAuthStateChanged(auth, async (user) => {
+  clearRouteListeners();
+  clearGlobalListeners();
+
+  const boot = document.getElementById("boot-screen");
+  const authRoot = document.getElementById("auth-root");
+  const shell = document.getElementById("app-shell");
+
+  state.user = user;
+  if (!user) {
+    state.profile = null;
+    state.isAdmin = false;
+    state.followedIds.clear();
+    state.blockedIds.clear();
+    boot.hidden = true;
+    shell.hidden = true;
+    authRoot.hidden = false;
+    renderAuthScreen(authRoot, "login");
+    return;
+  }
+
+  try {
+    await loadUserSessionData(user);
+  } catch (err) {
+    toast(err.message || "Could not load your profile.", "error");
+  }
+
+  boot.hidden = true;
+
+  if (state.profile?.status === "banned" || state.profile?.status === "suspended") {
+    shell.hidden = true;
+    authRoot.hidden = false;
+    authRoot.innerHTML = `
+      <div class="onboarding-page">
+        <div class="onboarding-card" style="text-align:center;">
+          <h2>Account ${esc(state.profile.status)}</h2>
+          <p class="auth-sub">Your Collab account is currently ${esc(state.profile.status)}. Contact support if you believe this is an error.</p>
+          <button type="button" class="btn btn-secondary" id="banned-signout">Sign out</button>
+        </div>
+      </div>
+    `;
+    authRoot.querySelector("#banned-signout").addEventListener("click", logoutUser);
+    return;
+  }
+
+  if (!state.profile || !state.profile.onboardingCompleted) {
+    shell.hidden = true;
+    authRoot.hidden = false;
+    renderOnboarding(authRoot, () => {
+      authRoot.hidden = true;
+      shell.hidden = false;
+      startAppShell();
+    });
+    return;
+  }
+
+  authRoot.hidden = true;
+  shell.hidden = false;
+  startAppShell();
+});
+
+function startAppShell() {
+  setPresence(true);
+  startNotificationBadgeListener(() => updateBadgeDOM());
+  startGlobalMessagingListeners(() => updateBadgeDOM());
+  renderRightPanel();
+  if (!window.location.hash) navigate("home");
+  else handleRoute();
+}

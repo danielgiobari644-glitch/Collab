@@ -1,0 +1,6 @@
+{
+  "name": "Collab",
+  "description": "Create together. Grow together. Social networking, creator discovery, real-time messaging, video sharing, communities, and collaboration workspaces.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

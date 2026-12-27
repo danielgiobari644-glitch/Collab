@@ -1,0 +1,541 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------
+    // Core Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Trusted Admin check: MUST come from Firebase Auth custom claims
+    // provisioned via Firebase Admin SDK. Never trust client-supplied fields.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function isNotBanned() {
+      return isSignedIn() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'banned'
+      );
+    }
+
+    function isSuspendedOrBanned() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status in ['suspended', 'banned'];
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && !isSuspendedOrBanned();
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isFollower(targetUid) {
+      return isSignedIn() && exists(/databases/$(database)/documents/follows/$(request.auth.uid + '_' + targetUid));
+    }
+
+    function isConnected(otherUid) {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/connections/$(request.auth.uid + '_' + otherUid)) ||
+        exists(/databases/$(database)/documents/connections/$(otherUid + '_' + request.auth.uid))
+      );
+    }
+
+    function isBlockedEitherWay(otherUid) {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/blocks/$(request.auth.uid + '_' + otherUid)) ||
+        exists(/databases/$(database)/documents/blocks/$(otherUid + '_' + request.auth.uid))
+      );
+    }
+
+    function canViewPost(data) {
+      return data.visibility == 'public'
+        || isAdmin()
+        || (isSignedIn() && data.authorId == request.auth.uid)
+        || (data.visibility == 'followers' && isFollower(data.authorId))
+        || (data.visibility == 'connections' && isConnected(data.authorId));
+    }
+
+    function isCommunityMember(communityId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/communityMembers/$(communityId + '_' + request.auth.uid));
+    }
+
+    function communityMemberRole(communityId) {
+      return get(/databases/$(database)/documents/communityMembers/$(communityId + '_' + request.auth.uid)).data.role;
+    }
+
+    function isCommunityStaff(communityId) {
+      return isAdmin() || (isCommunityMember(communityId) &&
+        communityMemberRole(communityId) in ['owner', 'admin', 'moderator']);
+    }
+
+    function isCommunityAdmin(communityId) {
+      return isAdmin() || (isCommunityMember(communityId) &&
+        communityMemberRole(communityId) in ['owner', 'admin']);
+    }
+
+    function isProjectMember(projectId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/projectMembers/$(projectId + '_' + request.auth.uid));
+    }
+
+    function isProjectOwnerOrAdmin(projectId) {
+      return isAdmin() || (
+        isSignedIn() && (
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid ||
+          (isProjectMember(projectId) &&
+            get(/databases/$(database)/documents/projectMembers/$(projectId + '_' + request.auth.uid)).data.role in ['owner', 'admin'])
+        )
+      );
+    }
+
+    function isConversationParticipant(convId) {
+      return isSignedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+    }
+
+    // ---------------------------------------------------------
+    // Users & Private Subcollections
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      // Public profile documents MUST NOT store sensitive fields (passwords, tokens, private email).
+      // Private email/preferences live in users/{userId}/private/settings.
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId)
+        && isValidString(request.resource.data.displayName, 1, 80)
+        && (!('role' in request.resource.data) || request.resource.data.role == 'user')
+        && (!('status' in request.resource.data) || request.resource.data.status == 'active')
+        && (!('isVerified' in request.resource.data) || request.resource.data.isVerified == false);
+
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        // Prevent self-escalation of role, status, or verification flags
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.isVerified == resource.data.isVerified
+      ) || (
+        // Allow counter-only updates from follow/connection/post interactions
+        isActiveUser()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['followersCount', 'followingCount', 'connectionsCount', 'postsCount', 'updatedAt'])
+      );
+
+      allow delete: if isOwner(userId) || isAdmin();
+
+      // Strictly private user preferences & email
+      match /private/{docId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+
+      // Real-time Notifications
+      match /notifications/{notificationId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isActiveUser()
+          && request.resource.data.actorId == request.auth.uid
+          && request.resource.data.recipientId == userId
+          && request.resource.data.type is string;
+        allow update: if isOwner(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      // Portfolio items
+      match /portfolio/{itemId} {
+        allow read: if isSignedIn();
+        allow create, update, delete: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // Unique Username Index (document id = lowercase username)
+    match /usernames/{username} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && username.matches('^[a-z0-9_\\.]{3,30}$')
+        && !exists(/databases/$(database)/documents/usernames/$(username));
+      allow delete: if (isSignedIn() && resource.data.uid == request.auth.uid) || isAdmin();
+      allow update: if false;
+    }
+
+    // Social Accounts (manual links vs verified OAuth)
+    match /socialAccounts/{accountId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status in ['linked', 'pending']
+        && (!('verified' in request.resource.data) || request.resource.data.verified == false);
+      allow update: if isAdmin() || (
+        isOwner(resource.data.userId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.verified == resource.data.verified
+        && request.resource.data.status in ['linked', 'pending']
+      );
+      allow delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // Presence
+    match /userPresence/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isOwner(userId);
+    }
+
+    // ---------------------------------------------------------
+    // Following, Connections & Blocks
+    // ---------------------------------------------------------
+    match /follows/{followId} {
+      // Deterministic id: {followerId}_{targetId}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.followerId == request.auth.uid
+        && request.resource.data.targetId != request.auth.uid
+        && followId == request.auth.uid + '_' + request.resource.data.targetId
+        && !isBlockedEitherWay(request.resource.data.targetId);
+      allow delete: if isSignedIn() && (resource.data.followerId == request.auth.uid || isAdmin());
+      allow update: if false;
+    }
+
+    match /connectionRequests/{requestId} {
+      // Deterministic id: {fromId}_{toId}
+      allow read: if isSignedIn() && (
+        resource.data.fromId == request.auth.uid ||
+        resource.data.toId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isActiveUser()
+        && request.resource.data.fromId == request.auth.uid
+        && request.resource.data.toId != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && requestId == request.auth.uid + '_' + request.resource.data.toId
+        && !isBlockedEitherWay(request.resource.data.toId);
+      allow update: if isActiveUser() && (
+        (resource.data.toId == request.auth.uid && request.resource.data.status in ['accepted', 'declined']) ||
+        (resource.data.fromId == request.auth.uid && request.resource.data.status == 'cancelled')
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.fromId == request.auth.uid ||
+        resource.data.toId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    match /connections/{connectionId} {
+      // Deterministic id: sorted {uidA}_{uidB}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.users is list
+        && request.resource.data.users.size() == 2
+        && request.auth.uid in request.resource.data.users;
+      allow delete: if isSignedIn() && (request.auth.uid in resource.data.users || isAdmin());
+      allow update: if false;
+    }
+
+    match /blocks/{blockId} {
+      // Deterministic id: {blockerId}_{blockedId}
+      allow read: if isSignedIn() && (
+        resource.data.blockerId == request.auth.uid ||
+        resource.data.blockedId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn()
+        && request.resource.data.blockerId == request.auth.uid
+        && request.resource.data.blockedId != request.auth.uid
+        && blockId == request.auth.uid + '_' + request.resource.data.blockedId;
+      allow delete: if isSignedIn() && resource.data.blockerId == request.auth.uid;
+      allow update: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Posts, Comments, Likes, Reposts, Saved, Drafts
+    // ---------------------------------------------------------
+    match /posts/{postId} {
+      allow read: if canViewPost(resource.data);
+      allow create: if isActiveUser()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.visibility in ['public', 'followers', 'connections', 'private']
+        && request.resource.data.type in ['text', 'image', 'video', 'opportunity']
+        && (!('likesCount' in request.resource.data) || request.resource.data.likesCount == 0)
+        && (!('commentsCount' in request.resource.data) || request.resource.data.commentsCount == 0)
+        && (!('repostsCount' in request.resource.data) || request.resource.data.repostsCount == 0);
+
+      allow update: if isAdmin() || (
+        isOwner(resource.data.authorId)
+        && request.resource.data.authorId == resource.data.authorId
+      ) || (
+        isActiveUser()
+        && canViewPost(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['likesCount', 'commentsCount', 'repostsCount', 'sharesCount', 'updatedAt'])
+      );
+
+      allow delete: if isOwner(resource.data.authorId) || isAdmin();
+
+      match /comments/{commentId} {
+        allow read: if isSignedIn();
+        allow create: if isActiveUser()
+          && request.resource.data.authorId == request.auth.uid
+          && isValidString(request.resource.data.text, 1, 2000);
+        allow update: if isOwner(resource.data.authorId) || isAdmin();
+        allow delete: if isOwner(resource.data.authorId) ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid ||
+          isAdmin();
+      }
+    }
+
+    match /likes/{likeId} {
+      // Deterministic id: {postId}_{userId}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.userId == request.auth.uid
+        && likeId == request.resource.data.postId + '_' + request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if false;
+    }
+
+    match /reposts/{repostId} {
+      // Deterministic id: {postId}_{userId}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.userId == request.auth.uid
+        && repostId == request.resource.data.postId + '_' + request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if false;
+    }
+
+    match /savedPosts/{saveId} {
+      // Deterministic id: {userId}_{itemType}_{itemId} — strictly private to owner
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /drafts/{draftId} {
+      allow read, write: if isSignedIn() && (
+        (resource == null && request.resource.data.userId == request.auth.uid) ||
+        resource.data.userId == request.auth.uid
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Messaging (Private, Group, Project Chats) & Calls
+    // ---------------------------------------------------------
+    match /conversations/{convId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow create: if isActiveUser()
+        && request.auth.uid in request.resource.data.participantIds
+        && request.resource.data.type in ['direct', 'group', 'project'];
+      allow update: if isActiveUser() && (
+        request.auth.uid in resource.data.participantIds || isAdmin()
+      );
+      allow delete: if isAdmin() || (
+        isSignedIn() && resource.data.createdBy == request.auth.uid && resource.data.type == 'group'
+      );
+
+      match /messages/{messageId} {
+        allow read: if isConversationParticipant(convId) || isAdmin();
+        allow create: if isActiveUser()
+          && isConversationParticipant(convId)
+          && request.resource.data.senderId == request.auth.uid;
+        allow update: if isConversationParticipant(convId) && (
+          resource.data.senderId == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reactions', 'readBy', 'isPinned', 'updatedAt'])
+        );
+        allow delete: if isAdmin() || (
+          isConversationParticipant(convId) && resource.data.senderId == request.auth.uid
+        );
+      }
+    }
+
+    match /typingStatus/{statusId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /calls/{callId} {
+      allow read: if isSignedIn() && (
+        resource.data.callerId == request.auth.uid ||
+        resource.data.calleeId == request.auth.uid
+      );
+      allow create: if isActiveUser() && request.resource.data.callerId == request.auth.uid;
+      allow update: if isSignedIn() && (
+        resource.data.callerId == request.auth.uid ||
+        resource.data.calleeId == request.auth.uid
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.callerId == request.auth.uid ||
+        resource.data.calleeId == request.auth.uid
+      );
+
+      match /callerCandidates/{candId} {
+        allow read, create: if isSignedIn();
+      }
+      match /calleeCandidates/{candId} {
+        allow read, create: if isSignedIn();
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Communities
+    // ---------------------------------------------------------
+    match /communities/{communityId} {
+      allow read: if resource.data.type == 'public' || isCommunityMember(communityId) || isAdmin();
+      allow create: if isActiveUser()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.type in ['public', 'private']
+        && isValidString(request.resource.data.name, 2, 80);
+      allow update: if isCommunityAdmin(communityId) || (
+        isActiveUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membersCount', 'postsCount', 'updatedAt'])
+      );
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+    }
+
+    match /communityMembers/{memberId} {
+      // Deterministic id: {communityId}_{userId}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && memberId == request.resource.data.communityId + '_' + request.resource.data.userId
+        && (
+          (request.resource.data.userId == request.auth.uid && request.resource.data.role in ['member', 'pending']) ||
+          (request.resource.data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/communities/$(request.resource.data.communityId)).data.ownerId == request.auth.uid &&
+            request.resource.data.role == 'owner') ||
+          isCommunityAdmin(request.resource.data.communityId)
+        );
+      allow update: if isCommunityAdmin(resource.data.communityId) || isAdmin();
+      allow delete: if isOwner(resource.data.userId) || isCommunityStaff(resource.data.communityId) || isAdmin();
+    }
+
+    match /communityPosts/{postId} {
+      allow read: if isSignedIn() && (
+        get(/databases/$(database)/documents/communities/$(resource.data.communityId)).data.type == 'public' ||
+        isCommunityMember(resource.data.communityId) ||
+        isAdmin()
+      );
+      allow create: if isActiveUser()
+        && request.resource.data.authorId == request.auth.uid
+        && isCommunityMember(request.resource.data.communityId);
+      allow update: if isOwner(resource.data.authorId) || isCommunityStaff(resource.data.communityId) || isAdmin();
+      allow delete: if isOwner(resource.data.authorId) || isCommunityStaff(resource.data.communityId) || isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Collaboration Opportunities & Applications
+    // ---------------------------------------------------------
+    match /opportunities/{oppId} {
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidString(request.resource.data.title, 3, 120)
+        && request.resource.data.paymentType in ['paid', 'unpaid', 'negotiable'];
+      allow update: if isOwner(resource.data.ownerId) || isAdmin() || (
+        isActiveUser()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applicationsCount', 'updatedAt'])
+      );
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+    }
+
+    match /applications/{appId} {
+      // Deterministic id: {opportunityId}_{applicantId} prevents duplicates
+      allow read: if isSignedIn() && (
+        resource.data.applicantId == request.auth.uid ||
+        resource.data.opportunityOwnerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isActiveUser()
+        && request.resource.data.applicantId == request.auth.uid
+        && appId == request.resource.data.opportunityId + '_' + request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isActiveUser() && (
+        (resource.data.opportunityOwnerId == request.auth.uid &&
+          request.resource.data.status in ['pending', 'shortlisted', 'accepted', 'rejected']) ||
+        (resource.data.applicantId == request.auth.uid && request.resource.data.status == 'withdrawn') ||
+        isAdmin()
+      );
+      allow delete: if isOwner(resource.data.applicantId) || isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Collaboration Project Workspaces
+    // ---------------------------------------------------------
+    match /projects/{projectId} {
+      allow read: if isProjectMember(projectId) ||
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.isDiscoverable == true ||
+        isAdmin();
+      allow create: if isActiveUser()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidString(request.resource.data.name, 2, 100);
+      allow update: if isProjectOwnerOrAdmin(projectId) || (
+        isProjectMember(projectId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['updatedAt'])
+      );
+      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+
+      match /tasks/{taskId} {
+        allow read: if isProjectMember(projectId) || isAdmin();
+        allow create: if isProjectMember(projectId) && request.resource.data.createdBy == request.auth.uid;
+        allow update: if isProjectMember(projectId) || isAdmin();
+        allow delete: if isProjectOwnerOrAdmin(projectId) || resource.data.createdBy == request.auth.uid;
+      }
+
+      match /files/{fileId} {
+        allow read: if isProjectMember(projectId) || isAdmin();
+        allow create: if isProjectMember(projectId) && request.resource.data.uploadedBy == request.auth.uid;
+        allow delete: if isProjectOwnerOrAdmin(projectId) || resource.data.uploadedBy == request.auth.uid;
+        allow update: if false;
+      }
+
+      match /updates/{updateId} {
+        allow read: if isProjectMember(projectId) || isAdmin();
+        allow create: if isProjectMember(projectId) && request.resource.data.authorId == request.auth.uid;
+        allow delete: if isProjectOwnerOrAdmin(projectId) || resource.data.authorId == request.auth.uid;
+        allow update: if isOwner(resource.data.authorId);
+      }
+    }
+
+    match /projectMembers/{memberId} {
+      // Deterministic id: {projectId}_{userId}
+      allow read: if isSignedIn();
+      allow create: if isActiveUser()
+        && memberId == request.resource.data.projectId + '_' + request.resource.data.userId
+        && (
+          (request.resource.data.userId == request.auth.uid && request.resource.data.role == 'owner' &&
+            get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.ownerId == request.auth.uid) ||
+          isProjectOwnerOrAdmin(request.resource.data.projectId)
+        );
+      allow update: if isProjectOwnerOrAdmin(resource.data.projectId) || isAdmin();
+      allow delete: if isOwner(resource.data.userId) || isProjectOwnerOrAdmin(resource.data.projectId) || isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Moderation Reports & Support Tickets
+    // ---------------------------------------------------------
+    match /reports/{reportId} {
+      allow create: if isSignedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /supportTickets/{ticketId} {
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'open';
+      allow read: if (isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow update, delete: if isAdmin();
+    }
+  }
+}

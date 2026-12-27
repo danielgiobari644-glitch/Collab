@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Collab — Create together. Grow together.</title>
+    <meta name="description" content="Create together. Grow together. Social networking, creator discovery, real-time messaging, video sharing, communities, and collaboration workspaces." />
+    <meta property="og:title" content="Collab — Create together. Grow together." />
+    <meta property="og:description" content="Connect with creators, share videos and images, message in real time, join communities, and collaborate on projects." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/assets/aistudio/Neon_Collab_Play_Logo_dd5c4a45.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- PWA & Mobile Meta -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#09090D" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Collab" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <noscript>
+      <div style="background:#09090D;color:#FFFFFF;font-family:system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center;">
+        <p>Collab requires JavaScript enabled to run real-time feeds, messaging, and collaboration workspaces.</p>
+      </div>
+    </noscript>
+
+    <!-- Initial App Boot Loader -->
+    <div id="boot-screen" class="boot-screen" aria-live="polite">
+      <img src="/assets/aistudio/Neon_Collab_Play_Logo_dd5c4a45.png" alt="Collab" class="boot-logo" />
+      <p class="boot-caption">Create together. Grow together.</p>
+    </div>
+
+    <!-- Unauthenticated / Auth & Onboarding Shell -->
+    <div id="auth-root" hidden></div>
+
+    <!-- Authenticated Application Shell -->
+    <div id="app-shell" class="app-shell" hidden>
+      <!-- Desktop Left Sidebar -->
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation"></aside>
+
+      <!-- Mobile Compact Top Bar -->
+      <header id="mobile-topbar" class="mobile-topbar" aria-label="Top navigation"></header>
+
+      <!-- Main Route View -->
+      <main id="main-content" class="main-content" tabindex="-1"></main>
+
+      <!-- Optional Desktop Right Contextual Panel -->
+      <aside id="right-panel" class="right-panel" aria-label="Contextual panel"></aside>
+
+      <!-- Mobile Fixed Bottom Navigation (5 Primary Destinations) -->
+      <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile navigation"></nav>
+    </div>
+
+    <!-- PWA Update & Offline Banners -->
+    <div id="offline-banner" class="offline-banner" role="status" hidden>
+      You are offline. Live feeds, messaging, and uploads will resume when reconnected.
+    </div>
+    <div id="update-banner" class="update-banner" role="status" hidden>
+      <span>A new version of Collab is ready.</span>
+      <button type="button" id="update-reload-btn" class="btn btn-primary btn-sm">Refresh</button>
+    </div>
+
+    <!-- Dynamic Overlays -->
+    <div id="call-root"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

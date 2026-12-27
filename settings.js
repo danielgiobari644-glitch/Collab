@@ -1,0 +1,514 @@
+// Collab — Settings, Social Accounts, Saved Content & Help/Support
+import {
+  auth, db, state, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  collection, query, where, orderBy, limit, serverTimestamp, updatePassword,
+  reauthenticateWithCredential, EmailAuthProvider, sendEmailVerification, deleteUser,
+  getUserProfile
+} from "./firebase.js";
+import {
+  esc, safeUrl, timeAgo, renderAvatar, icon, toast, confirmDialog,
+  navigate, SOCIAL_PLATFORMS
+} from "./utils.js";
+import { logoutUser } from "./auth.js";
+import { openEditProfileModal } from "./profile.js";
+import { requestPushPermission } from "./notifications.js";
+
+export function applyTheme(theme = "dark") {
+  let effective = theme;
+  if (theme === "system") {
+    effective = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+  document.documentElement.setAttribute("data-theme", effective);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", effective === "light" ? "#F6F6F9" : "#09090D");
+  try { localStorage.setItem("collab_theme", theme); } catch {}
+}
+
+export async function renderSettings(container, initialSection = "account") {
+  let section = initialSection || "account";
+  const profile = state.profile || {};
+  const priv = state.privateSettings || {};
+
+  const sections = [
+    { id: "account", label: "Account" },
+    { id: "privacy", label: "Privacy" },
+    { id: "notifications", label: "Notifications" },
+    { id: "social", label: "Social accounts" },
+    { id: "appearance", label: "Appearance" },
+    { id: "security", label: "Security & blocks" }
+  ];
+
+  container.innerHTML = `
+    <div class="page-container-wide">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Settings</h1>
+          <p class="page-subtitle">Manage your account, privacy, appearance, and connected platforms.</p>
+        </div>
+      </div>
+      <div class="settings-layout">
+        <nav class="settings-menu" aria-label="Settings sections">
+          ${sections.map((s) => `<button type="button" class="settings-nav-btn ${section === s.id ? "active" : ""}" data-sec="${s.id}">${s.label}</button>`).join("")}
+        </nav>
+        <div id="settings-body"></div>
+      </div>
+    </div>
+  `;
+
+  const body = container.querySelector("#settings-body");
+
+  const drawSection = async () => {
+    container.querySelectorAll(".settings-nav-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sec === section);
+    });
+
+    if (section === "account") {
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 12px;font-size:17px;">Account</h2>
+          <div class="mini-user-row" style="padding-bottom:14px;">
+            ${renderAvatar(profile, "avatar-md")}
+            <div class="mini-user-info">
+              <div class="mini-user-name">${esc(profile.displayName || "Creator")}</div>
+              <div class="meta-line">@${esc(profile.username || "")} · ${esc(state.user.email || "")}</div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="st-edit-prof">Edit profile</button>
+          </div>
+          <div style="margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>Email verification</strong>
+              <div class="form-hint">${state.user.emailVerified ? "Your email address is verified." : "Your email is not yet verified."}</div>
+            </div>
+            ${state.user.emailVerified ? `<span class="meta-success">Verified</span>` : `<button type="button" class="btn btn-secondary btn-sm" id="st-verify-btn">Send verification</button>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 12px;font-size:16px;">Change password</h3>
+          <form id="st-pw-form">
+            <div class="form-group">
+              <label class="form-label" for="pw-cur">Current password</label>
+              <input class="input" type="password" id="pw-cur" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pw-new">New password</label>
+              <input class="input" type="password" id="pw-new" required minlength="6" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Update password</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 6px;font-size:16px;color:var(--danger);">Delete account</h3>
+          <p class="form-hint" style="margin:0 0 12px;">Removes your profile, username reservation, and Firebase Authentication login permanently.</p>
+          <button type="button" class="btn btn-outline-danger btn-sm" id="st-del-acct">Delete my account</button>
+        </div>
+      `;
+
+      body.querySelector("#st-edit-prof").addEventListener("click", () => openEditProfileModal(profile, () => drawSection()));
+      body.querySelector("#st-verify-btn")?.addEventListener("click", async () => {
+        try {
+          await sendEmailVerification(state.user);
+          toast("Verification email sent.", "success");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+      body.querySelector("#st-pw-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cur = body.querySelector("#pw-cur").value;
+        const next = body.querySelector("#pw-new").value;
+        try {
+          const cred = EmailAuthProvider.credential(state.user.email, cur);
+          await reauthenticateWithCredential(state.user, cred);
+          await updatePassword(state.user, next);
+          toast("Password updated.", "success");
+          e.target.reset();
+        } catch (err) {
+          toast(err.message || "Could not update password. Google-only accounts manage passwords via Google.", "error");
+        }
+      });
+      body.querySelector("#st-del-acct").addEventListener("click", async () => {
+        const ok = await confirmDialog({
+          title: "Delete account permanently?",
+          message: "Your profile and username will be deleted. You may need to sign in again if your session is old.",
+          confirmLabel: "Delete account",
+          danger: true
+        });
+        if (!ok) return;
+        try {
+          if (profile.username) await deleteDoc(doc(db, "usernames", profile.username)).catch(() => {});
+          await deleteDoc(doc(db, "users", state.user.uid, "private", "settings")).catch(() => {});
+          await deleteDoc(doc(db, "users", state.user.uid)).catch(() => {});
+          await deleteUser(state.user);
+          toast("Account deleted.", "info");
+        } catch (err) {
+          toast(err.message || "Please sign out, sign back in, and retry account deletion.", "error");
+        }
+      });
+    } else if (section === "privacy") {
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 14px;font-size:17px;">Privacy controls</h2>
+          <div class="form-group">
+            <label class="form-label" for="pv-prof">Profile visibility</label>
+            <select class="select" id="pv-prof">
+              <option value="public" ${profile.profileVisibility === "public" ? "selected" : ""}>Public — Anyone on Collab</option>
+              <option value="followers" ${profile.profileVisibility === "followers" ? "selected" : ""}>Followers only</option>
+              <option value="connections" ${profile.profileVisibility === "connections" ? "selected" : ""}>Connections only</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pv-msg">Who can message me</label>
+            <select class="select" id="pv-msg">
+              <option value="everyone" ${profile.messagePrivacy === "everyone" ? "selected" : ""}>Everyone</option>
+              <option value="following" ${profile.messagePrivacy === "following" ? "selected" : ""}>People I follow</option>
+              <option value="connections" ${profile.messagePrivacy === "connections" ? "selected" : ""}>Connections only</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pv-conn">Who can send connection requests</label>
+            <select class="select" id="pv-conn">
+              <option value="everyone" ${profile.connectionPrivacy === "everyone" ? "selected" : ""}>Everyone</option>
+              <option value="followers" ${profile.connectionPrivacy === "followers" ? "selected" : ""}>Followers only</option>
+            </select>
+          </div>
+          <label class="check-row"><span>Show country &amp; city on profile</span><input type="checkbox" id="pv-loc" ${profile.showLocation !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Show linked social accounts publicly</span><input type="checkbox" id="pv-soc" ${profile.showSocials !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Show online activity status in chats</span><input type="checkbox" id="pv-act" ${profile.showActivity !== false ? "checked" : ""} /></label>
+          <div style="margin-top:16px;"><button type="button" class="btn btn-primary btn-sm" id="pv-save">Save privacy settings</button></div>
+        </div>
+      `;
+      body.querySelector("#pv-save").addEventListener("click", async () => {
+        const updates = {
+          profileVisibility: body.querySelector("#pv-prof").value,
+          messagePrivacy: body.querySelector("#pv-msg").value,
+          connectionPrivacy: body.querySelector("#pv-conn").value,
+          showLocation: body.querySelector("#pv-loc").checked,
+          showSocials: body.querySelector("#pv-soc").checked,
+          showActivity: body.querySelector("#pv-act").checked,
+          updatedAt: serverTimestamp()
+        };
+        await updateDoc(doc(db, "users", state.user.uid), updates);
+        state.profile = { ...state.profile, ...updates };
+        toast("Privacy preferences saved.", "success");
+      });
+    } else if (section === "notifications") {
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 12px;font-size:17px;">Notification &amp; media preferences</h2>
+          <label class="check-row"><span>In-app notifications</span><input type="checkbox" id="nf-inapp" ${priv.inAppNotifications !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Browser push notifications</span><input type="checkbox" id="nf-push" ${priv.pushNotifications !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Email notifications (when email backend is connected)</span><input type="checkbox" id="nf-email" ${priv.emailNotifications !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Autoplay videos in vertical feed</span><input type="checkbox" id="nf-auto" ${priv.autoplayVideos !== false ? "checked" : ""} /></label>
+          <label class="check-row"><span>Data saver mode (disables autoplay)</span><input type="checkbox" id="nf-saver" ${priv.dataSaver ? "checked" : ""} /></label>
+          <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="nf-save">Save preferences</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="nf-enable-push">Check push setup</button>
+          </div>
+          <div id="nf-push-msg" style="margin-top:12px;"></div>
+        </div>
+      `;
+      body.querySelector("#nf-save").addEventListener("click", async () => {
+        const next = {
+          inAppNotifications: body.querySelector("#nf-inapp").checked,
+          pushNotifications: body.querySelector("#nf-push").checked,
+          emailNotifications: body.querySelector("#nf-email").checked,
+          autoplayVideos: body.querySelector("#nf-auto").checked,
+          dataSaver: body.querySelector("#nf-saver").checked,
+          updatedAt: serverTimestamp()
+        };
+        await setDoc(doc(db, "users", state.user.uid, "private", "settings"), next, { merge: true });
+        state.privateSettings = { ...state.privateSettings, ...next };
+        toast("Preferences saved.", "success");
+      });
+      body.querySelector("#nf-enable-push").addEventListener("click", async () => {
+        const r = await requestPushPermission();
+        body.querySelector("#nf-push-msg").innerHTML = `<div class="notice-bar ${r.ok ? "notice-success" : "notice-warning"}"><span>${esc(r.ok ? "Push notifications enabled." : r.reason)}</span></div>`;
+      });
+    } else if (section === "social") {
+      const snap = await getDocs(query(collection(db, "socialAccounts"), where("userId", "==", state.user.uid)));
+      const accounts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 6px;font-size:17px;">Social accounts</h2>
+          <p class="form-hint" style="margin:0 0 14px;">Link profiles manually so collaborators can view your work. Manual links are marked <strong>Linked</strong> (never falsely marked verified or OAuth-connected).</p>
+          <form id="soc-add-form" style="margin-bottom:16px;">
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="soc-plat">Platform</label>
+                <select class="select" id="soc-plat">${SOCIAL_PLATFORMS.map((p) => `<option value="${p.id}">${p.label}</option>`).join("")}</select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="soc-user">Handle / username</label>
+                <input class="input" id="soc-user" required placeholder="@yourhandle" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="soc-url">Profile URL</label>
+              <input class="input" type="url" id="soc-url" required placeholder="https://youtube.com/@yourhandle" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Link account</button>
+          </form>
+
+          <h3 style="margin:14px 0 8px;font-size:15px;">Your linked accounts</h3>
+          ${accounts.length ? accounts.map((a) => `
+            <div class="mini-user-row">
+              <div class="mini-user-info">
+                <div class="mini-user-name">${esc(SOCIAL_PLATFORMS.find((p) => p.id === a.platform)?.label || a.platform)} — ${esc(a.username)}</div>
+                <div class="meta-line">
+                  <span>${a.verified ? "Verified" : a.status === "connected" ? "Connected" : "Linked"}</span>
+                  <span class="meta-sep">·</span>
+                  <a class="rich-link" href="${esc(safeUrl(a.url))}" target="_blank" rel="noopener noreferrer">Open</a>
+                </div>
+              </div>
+              <button type="button" class="btn btn-outline-danger btn-sm" data-rm-soc="${esc(a.id)}">Remove</button>
+            </div>
+          `).join("") : `<p class="form-hint">No accounts linked yet.</p>`}
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 8px;font-size:16px;">Official OAuth connections</h3>
+          <p class="form-hint" style="margin:0 0 12px;">Collab never asks for your social media password. Official verified OAuth connections require approved developer credentials and a secure backend token exchange.</p>
+          ${SOCIAL_PLATFORMS.map((p) => `
+            <div class="mini-user-row">
+              <div class="mini-user-info">
+                <div class="mini-user-name">${esc(p.label)}</div>
+                <div class="form-hint">${esc(p.oauthNote)}</div>
+              </div>
+              <span class="meta-warning" style="font-size:12px;">Awaiting config</span>
+            </div>
+          `).join("")}
+        </div>
+      `;
+
+      body.querySelector("#soc-add-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const url = safeUrl(body.querySelector("#soc-url").value.trim());
+        if (!url) return toast("Enter a valid https:// profile URL.", "error");
+        await addDoc(collection(db, "socialAccounts"), {
+          userId: state.user.uid,
+          platform: body.querySelector("#soc-plat").value,
+          username: body.querySelector("#soc-user").value.trim(),
+          url,
+          status: "linked",
+          verified: false,
+          createdAt: serverTimestamp()
+        });
+        toast("Social account linked.", "success");
+        drawSection();
+      });
+
+      body.querySelectorAll("[data-rm-soc]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await deleteDoc(doc(db, "socialAccounts", b.dataset.rmSoc));
+          drawSection();
+        });
+      });
+    } else if (section === "appearance") {
+      const current = localStorage.getItem("collab_theme") || priv.theme || "dark";
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 10px;font-size:17px;">Appearance</h2>
+          <p class="form-hint" style="margin:0 0 16px;">Choose how Collab looks on this device. Dark mode is the default.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="button" class="btn ${current === "dark" ? "btn-primary" : "btn-secondary"}" data-theme-pick="dark">${icon("moon", "icon-sm")} Dark</button>
+            <button type="button" class="btn ${current === "light" ? "btn-primary" : "btn-secondary"}" data-theme-pick="light">${icon("sun", "icon-sm")} Light</button>
+            <button type="button" class="btn ${current === "system" ? "btn-primary" : "btn-secondary"}" data-theme-pick="system">System</button>
+          </div>
+        </div>
+      `;
+      body.querySelectorAll("[data-theme-pick]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const t = b.dataset.themePick;
+          applyTheme(t);
+          await setDoc(doc(db, "users", state.user.uid, "private", "settings"), { theme: t, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+          toast(`Theme set to ${t}.`, "info");
+          drawSection();
+        });
+      });
+    } else if (section === "security") {
+      const blockedList = (await Promise.all(Array.from(state.blockedIds).map((id) => getUserProfile(id)))).filter(Boolean);
+      body.innerHTML = `
+        <div class="card">
+          <h2 style="margin:0 0 10px;font-size:17px;">Session &amp; security</h2>
+          <div class="meta-line" style="margin-bottom:14px;">
+            <span>Signed in as <strong>${esc(state.user.email)}</strong></span>
+            <span class="meta-sep">·</span>
+            <span>Provider: ${esc((state.user.providerData || []).map((p) => p.providerId).join(", ") || "password")}</span>
+          </div>
+          <button type="button" class="btn btn-outline-danger btn-sm" id="sec-logout">${icon("logout", "icon-sm")} Sign out</button>
+        </div>
+
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-size:16px;">Blocked accounts</h3>
+          ${blockedList.length ? blockedList.map((u) => `
+            <div class="mini-user-row">
+              ${renderAvatar(u, "avatar-sm")}
+              <div class="mini-user-info"><div class="mini-user-name">${esc(u.displayName)}</div><div class="meta-line">@${esc(u.username)}</div></div>
+              <button type="button" class="btn btn-secondary btn-sm" data-unblock="${esc(u.uid)}">Unblock</button>
+            </div>
+          `).join("") : `<p class="form-hint" style="margin:0;">You have not blocked anyone.</p>`}
+        </div>
+      `;
+      body.querySelector("#sec-logout").addEventListener("click", logoutUser);
+      body.querySelectorAll("[data-unblock]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const uid = b.dataset.unblock;
+          await deleteDoc(doc(db, "blocks", `${state.user.uid}_${uid}`));
+          state.blockedIds.delete(uid);
+          toast("Account unblocked.", "info");
+          drawSection();
+        });
+      });
+    }
+  };
+
+  container.querySelectorAll(".settings-nav-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      section = b.dataset.sec;
+      drawSection();
+    });
+  });
+
+  drawSection();
+}
+
+export async function renderSaved(container) {
+  container.innerHTML = `
+    <div class="page-container">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Saved</h1>
+          <p class="page-subtitle">Your private collection of bookmarked posts, videos, opportunities, and profiles.</p>
+        </div>
+      </div>
+      <div id="saved-list"><div class="loading-row">Loading saved items...</div></div>
+    </div>
+  `;
+  const listEl = container.querySelector("#saved-list");
+  try {
+    const snap = await getDocs(query(collection(db, "savedPosts"), where("userId", "==", state.user.uid), orderBy("createdAt", "desc"), limit(60)));
+    const items = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (!items.length) {
+      listEl.innerHTML = `<div class="empty-state"><span class="empty-icon">${icon("bookmark")}</span><h3>Nothing saved yet</h3><p>Bookmark posts, videos, opportunities, or profiles to revisit them anytime.</p></div>`;
+      return;
+    }
+    listEl.innerHTML = items.map((it) => {
+      const target = it.itemType === "opportunity" ? `opportunity/${it.itemId}` :
+        it.itemType === "profile" ? `profile/${it.itemId}` :
+        it.itemType === "project" ? `project/${it.itemId}` : `post/${it.itemId}`;
+      return `
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div style="min-width:0;">
+            <a href="#${esc(target)}" style="font-weight:600;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title || "Saved item")}</a>
+            <div class="meta-line"><span>${esc(it.itemType)}</span><span class="meta-sep">·</span><span>${esc(timeAgo(it.createdAt))}</span></div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-rm-save="${esc(it.id)}">Remove</button>
+        </div>
+      `;
+    }).join("");
+    listEl.querySelectorAll("[data-rm-save]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await deleteDoc(doc(db, "savedPosts", b.dataset.rmSave));
+        toast("Removed from saved.", "info");
+        renderSaved(container);
+      });
+    });
+  } catch (err) {
+    listEl.innerHTML = `<div class="notice-bar notice-danger"><span>${esc(err.message)}</span></div>`;
+  }
+}
+
+export function renderHelp(container) {
+  container.innerHTML = `
+    <div class="page-container">
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Help &amp; Support</h1>
+          <p class="page-subtitle">Answers, safety reporting, guidelines, and policies.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin:0 0 8px;font-size:17px;">Frequently asked questions</h2>
+        <details class="faq-item">
+          <summary>Do I need followers to join Collab?</summary>
+          <p>No. Collab is open to everyone. Your For You feed prioritizes relevance, recency, and shared interests rather than follower count alone.</p>
+        </details>
+        <details class="faq-item">
+          <summary>What is the difference between Following and Connections?</summary>
+          <p>Following is one-way and shapes your Following feed. Connections require mutual acceptance and unlock private connection-only visibility and messaging.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Where are my uploaded images and videos stored?</summary>
+          <p>Media files are uploaded directly to Cloudinary using the unsigned Collab preset and optimized for fast streaming and responsive delivery. Metadata and URLs are stored in Cloud Firestore.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Why do some social account integrations show "Awaiting config"?</summary>
+          <p>Official OAuth verification requires approved platform developer credentials. You can link your profile URLs manually immediately, and Collab labels them honestly as Linked rather than verified.</p>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2 style="margin:0 0 12px;font-size:17px;">Report a problem or contact support</h2>
+        <form id="help-ticket-form">
+          <div class="form-group">
+            <label class="form-label" for="ht-type">Topic</label>
+            <select class="select" id="ht-type">
+              <option value="bug">Report a bug or technical problem</option>
+              <option value="account">Account or login issue</option>
+              <option value="safety">Safety or harassment concern</option>
+              <option value="feature">Feedback or suggestion</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ht-subject">Subject *</label>
+            <input class="input" id="ht-subject" required maxlength="120" placeholder="Brief summary" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="ht-msg">Details *</label>
+            <textarea class="textarea" id="ht-msg" required rows="4" maxlength="2000" placeholder="Describe what happened and how we can help..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Submit ticket</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 style="margin:0 0 10px;font-size:17px;">Policies &amp; guidelines</h2>
+        <details class="faq-item">
+          <summary>Community Guidelines</summary>
+          <p>Treat collaborators with respect. Do not post spam, fraudulent paid listings, impersonation, harassment, or unlawful content. Credit collaborators clearly in shared projects.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Terms of Service</summary>
+          <p>You retain ownership of content you upload and grant Collab permission to display it according to your chosen visibility settings. Collab may remove prohibited content or suspend abusive accounts.</p>
+        </details>
+        <details class="faq-item">
+          <summary>Privacy Policy</summary>
+          <p>Collab stores account credentials securely via Firebase Authentication, private settings in access-restricted Firestore documents, and media assets on Cloudinary. You can update visibility controls or delete your account anytime in Settings.</p>
+        </details>
+      </div>
+    </div>
+  `;
+
+  container.querySelector("#help-ticket-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await addDoc(collection(db, "supportTickets"), {
+        userId: state.user.uid,
+        username: state.profile?.username || "",
+        type: container.querySelector("#ht-type").value,
+        subject: container.querySelector("#ht-subject").value.trim(),
+        message: container.querySelector("#ht-msg").value.trim(),
+        status: "open",
+        createdAt: serverTimestamp()
+      });
+      toast("Support request submitted. Thank you!", "success");
+      e.target.reset();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+}

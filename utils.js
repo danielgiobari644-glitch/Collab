@@ -1,6 +1,6 @@
 // Collab — Shared Safe Utilities, Icons, UI Primitives & Domain Constants
 
-export const BRAND_LOGO_URL = "/assets/aistudio/Neon_Collab_Play_Logo_dd5c4a45.png";
+export const BRAND_LOGO_URL = "./Neon_Collab_Play_Logo_dd5c4a45.png";
 
 export const COUNTRIES = [
   "United States", "United Kingdom", "Canada", "Nigeria", "South Africa", "Kenya", "Ghana",

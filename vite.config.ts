@@ -25,7 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          for (const staticFile of ['sw.js', 'manifest.json']) {
+          for (const staticFile of [
+            'sw.js',
+            'manifest.json',
+            'icon-192.png',
+            'icon-512.png',
+            'icon-maskable-512.png',
+            'apple-touch-icon.png',
+            'Neon_Collab_Play_Logo_dd5c4a45.png'
+          ]) {
             const srcFile = path.resolve(__dirname, staticFile);
             if (fs.existsSync(distDir) && fs.existsSync(srcFile)) {
               fs.cpSync(srcFile, path.resolve(distDir, staticFile));

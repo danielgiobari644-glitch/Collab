@@ -1,10 +1,10 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "Collab — Create together. Grow together.",
   "short_name": "Collab",
   "description": "Social networking and creator collaboration platform for discovering people, sharing videos and images, real-time messaging, communities, and project workspaces.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#09090D",
@@ -12,19 +12,19 @@
   "categories": ["social", "productivity", "entertainment"],
   "icons": [
     {
-      "src": "/icon-192.png",
+      "src": "./icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "./icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-maskable-512.png",
+      "src": "./icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -34,22 +34,22 @@
     {
       "name": "Home Feed",
       "short_name": "Home",
-      "url": "/#home"
+      "url": "./#home"
     },
     {
       "name": "Discover Creators",
       "short_name": "Discover",
-      "url": "/#discover"
+      "url": "./#discover"
     },
     {
       "name": "Chats",
       "short_name": "Chats",
-      "url": "/#chats"
+      "url": "./#chats"
     },
     {
       "name": "Collaborations",
       "short_name": "Collab",
-      "url": "/#collaborations"
+      "url": "./#collaborations"
     }
   ]
 }

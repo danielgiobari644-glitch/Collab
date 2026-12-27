@@ -1,14 +1,14 @@
-// Collab Service Worker — App shell caching only.
+// Collab Service Worker — App shell caching only (subpath-safe relative paths).
 // Never caches Firebase, Firestore, Auth, or Cloudinary API responses or private user data.
-const CACHE_VERSION = 'collab-shell-v1';
+const CACHE_VERSION = 'collab-shell-v2';
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/style.css',
-  '/manifest.json',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/assets/aistudio/Neon_Collab_Play_Logo_dd5c4a45.png'
+  './',
+  './index.html',
+  './style.css',
+  './manifest.json',
+  './icon-192.png',
+  './icon-512.png',
+  './Neon_Collab_Play_Logo_dd5c4a45.png'
 ];
 
 const NEVER_CACHE_HOSTS = [
@@ -58,24 +58,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first with cached index.html offline fallback
+  // Navigation requests: network-first with cached ./index.html offline fallback
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok && url.origin === self.location.origin) {
             const copy = res.clone();
-            caches.open(CACHE_VERSION).then((c) => c.put('/index.html', copy)).catch(() => {});
+            caches.open(CACHE_VERSION).then((c) => c.put('./index.html', copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match('/index.html').then((cached) => cached || offlineFallbackResponse()))
+        .catch(() => caches.match('./index.html').then((cached) => cached || offlineFallbackResponse()))
     );
     return;
   }
 
   // Same-origin static assets: stale-while-revalidate
-  if (url.origin === self.location.origin && !url.pathname.startsWith('/api/')) {
+  if (url.origin === self.location.origin && !url.pathname.includes('/api/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         const fetched = fetch(req)
@@ -100,7 +100,7 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let payload = { title: 'Collab', body: 'You have a new notification.', url: '/#notifications' };
+  let payload = { title: 'Collab', body: 'You have a new notification.', url: './#notifications' };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -117,8 +117,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      icon: './icon-192.png',
+      badge: './icon-192.png',
       data: { url: payload.url }
     })
   );
@@ -126,7 +126,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/#notifications';
+  const targetUrl = (event.notification.data && event.notification.data.url) || './#notifications';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {

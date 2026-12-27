@@ -1,14 +1,18 @@
 // Collab — Application Bootstrapper, SPA Router, Shell, PWA Install & Presence
 import {
-  auth, db, state, doc, getDoc, getDocs, setDoc, collection, query, where,
+  auth, db, state, doc, getDoc, getDocs, setDoc, updateDoc, collection, query, where,
   orderBy, limit, onAuthStateChanged, serverTimestamp, clearRouteListeners,
-  clearGlobalListeners
+  clearGlobalListeners, applyActionCode
 } from "./firebase.js";
 import {
   BRAND_LOGO_URL, esc, renderAvatar, icon, toast, openModal,
   navigate, parseRoute
 } from "./utils.js";
-import { renderAuthScreen, renderOnboarding, logoutUser } from "./auth.js";
+import {
+  renderAuthScreen, renderOnboarding, logoutUser,
+  renderEmailVerificationScreen, clearEmailVerificationScreen,
+  shouldRequireEmailVerification
+} from "./auth.js";
 import { renderHomeFeed, renderVideosFeed, renderPostDetail, openPostComposer } from "./feed.js";
 import { renderDiscover } from "./discover.js";
 import { renderProfile, acceptConnectionRequest, declineConnectionRequest } from "./profile.js";
@@ -489,32 +493,56 @@ window.addEventListener("beforeunload", () => {
   if (state.user) setPresence(false);
 });
 
-onAuthStateChanged(auth, async (user) => {
-  clearRouteListeners();
-  clearGlobalListeners();
+async function handlePendingEmailActionLink() {
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get("mode");
+  const oobCode = params.get("oobCode");
+  if (mode !== "verifyEmail" || !oobCode) return;
 
+  try {
+    await applyActionCode(auth, oobCode);
+    if (auth.currentUser) {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+    }
+    toast("Your email has been verified! Welcome to Collab.", "success", 5000);
+  } catch (err) {
+    const code = err?.code || "";
+    const msg = code === "auth/invalid-action-code" || code === "auth/expired-action-code"
+      ? "That verification link has expired or was already used. Request a fresh link if needed."
+      : (err?.message || "Could not verify email link.");
+    toast(msg, "error", 6000);
+  } finally {
+    ["mode", "oobCode", "apiKey", "continueUrl", "lang"].forEach((k) => params.delete(k));
+    const qs = params.toString();
+    const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash || "#home"}`;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+}
+
+const pendingEmailActionReady = handlePendingEmailActionLink();
+
+async function continueSignedInFlow(user) {
   const boot = document.getElementById("boot-screen");
   const authRoot = document.getElementById("auth-root");
   const shell = document.getElementById("app-shell");
-
-  state.user = user;
-  if (!user) {
-    state.profile = null;
-    state.isAdmin = false;
-    state.followedIds.clear();
-    state.blockedIds.clear();
-    boot.hidden = true;
-    shell.hidden = true;
-    authRoot.hidden = false;
-    renderAuthScreen(authRoot, "login");
-    renderFloatingInstall();
-    return;
-  }
+  const currentUser = auth.currentUser || user;
+  state.user = currentUser;
 
   try {
-    await loadUserSessionData(user);
+    await loadUserSessionData(currentUser);
   } catch (err) {
     toast(err.message || "Could not load your profile.", "error");
+  }
+
+  // Keep Firestore emailVerified flag in sync once Firebase Auth confirms ownership
+  if (currentUser.emailVerified && state.profile && state.profile.emailVerified !== true) {
+    updateDoc(doc(db, "users", currentUser.uid), {
+      emailVerified: true,
+      emailVerifiedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }).catch(() => {});
+    state.profile.emailVerified = true;
   }
 
   boot.hidden = true;
@@ -549,6 +577,44 @@ onAuthStateChanged(auth, async (user) => {
   authRoot.hidden = true;
   shell.hidden = false;
   startAppShell();
+}
+
+onAuthStateChanged(auth, async (user) => {
+  await pendingEmailActionReady;
+  clearRouteListeners();
+  clearGlobalListeners();
+  clearEmailVerificationScreen();
+
+  const boot = document.getElementById("boot-screen");
+  const authRoot = document.getElementById("auth-root");
+  const shell = document.getElementById("app-shell");
+
+  const activeUser = auth.currentUser || user;
+  state.user = activeUser;
+  if (!activeUser) {
+    state.profile = null;
+    state.isAdmin = false;
+    state.followedIds.clear();
+    state.blockedIds.clear();
+    boot.hidden = true;
+    shell.hidden = true;
+    authRoot.hidden = false;
+    renderAuthScreen(authRoot, "login");
+    renderFloatingInstall();
+    return;
+  }
+
+  // Ask email/password users to verify their real email during sign-up (and on login if unverified)
+  if (shouldRequireEmailVerification(activeUser)) {
+    boot.hidden = true;
+    shell.hidden = true;
+    authRoot.hidden = false;
+    renderEmailVerificationScreen(authRoot, activeUser, () => continueSignedInFlow(activeUser));
+    renderFloatingInstall();
+    return;
+  }
+
+  await continueSignedInFlow(activeUser);
 });
 
 function startAppShell() {

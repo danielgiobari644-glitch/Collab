@@ -15,6 +15,7 @@ import {
   signOut,
   sendPasswordResetEmail,
   sendEmailVerification,
+  applyActionCode,
   updateProfile,
   updatePassword,
   reauthenticateWithCredential,
@@ -66,7 +67,7 @@ export const firebaseConfig = {
 
 // Configure your Web Push certificate (VAPID key) from Firebase Console
 // Project Settings > Cloud Messaging > Web Push certificates
-export const FCM_VAPID_KEY = "";
+export const FCM_VAPID_KEY = "BJjuS6m0nUr22IEzlLpp91azbquGR1Zm0L6k_-AhzifL7nQy6RcV-ISRKhKuLItewjXjsmnfLnyetMKNP2bq_QM";
 
 // Optional TURN server configuration for WebRTC production calling across NATs.
 // Set via hosting injection or update here when TURN credentials are provisioned.
@@ -202,6 +203,7 @@ export {
   signOut,
   sendPasswordResetEmail,
   sendEmailVerification,
+  applyActionCode,
   updateProfile,
   updatePassword,
   reauthenticateWithCredential,

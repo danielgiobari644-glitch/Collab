@@ -8,8 +8,10 @@ import {
 import { uploadToCloudinary } from "./cloudinary.js";
 import {
   BRAND_LOGO_URL, COUNTRIES, INTERESTS, CREATIVE_ROLES, SKILLS,
-  esc, icon, toast, normalizeUsername, isValidUsername, buildSearchTokens, safeUrl
+  esc, icon, toast, normalizeUsername, isValidUsername, buildSearchTokens, safeUrl, formatCount
 } from "./utils.js";
+import { connectAndVerifyYouTube, getVerifiedYouTubeAccount } from "./youtube.js";
+import { requestPushPermission } from "./notifications.js";
 
 function mapAuthError(err) {
   const code = err?.code || "";
@@ -150,10 +152,16 @@ export function renderAuthScreen(root, initialMode = "login") {
                     </div>
                   </div>
                   <p id="auth-error" class="form-error" hidden></p>
+                  <p class="form-hint" style="margin:0 0 12px;text-align:center;">We'll send a real verification link to your email to activate your account.</p>
                   <button type="submit" class="btn btn-accent btn-block" id="auth-submit-btn">Create account</button>
                 </form>
               `}
             `}
+            <div class="auth-legal-links">
+              <a href="./privacy.html">Privacy Policy</a>
+              <span aria-hidden="true">&middot;</span>
+              <a href="./terms.html">Terms of Service</a>
+            </div>
           </div>
         </section>
       </div>
@@ -253,63 +261,68 @@ export function renderAuthScreen(root, initialMode = "login") {
 
           const cred = await createUserWithEmailAndPassword(auth, email, password);
           const user = cred.user;
-          await updateProfile(user, { displayName: fullName });
+          pendingVerifyUids.add(user.uid);
+          try {
+            await updateProfile(user, { displayName: fullName });
 
-          // Atomically reserve unique username & create public profile + private settings
-          await runTransaction(db, async (tx) => {
-            const check = await tx.get(unameRef);
-            if (check.exists()) throw new Error(`@${username} was just taken. Please pick a different username in onboarding.`);
-            tx.set(unameRef, { uid: user.uid, createdAt: serverTimestamp() });
-            tx.set(doc(db, "users", user.uid), {
-              uid: user.uid,
-              displayName: fullName,
-              username,
-              bio: "",
-              country: "",
-              city: "",
-              photoURL: "",
-              coverURL: "",
-              website: "",
-              interests: [],
-              skills: [],
-              roles: [],
-              openToCollab: true,
-              followersCount: 0,
-              followingCount: 0,
-              connectionsCount: 0,
-              postsCount: 0,
-              role: "user",
-              status: "active",
-              isVerified: false,
-              onboardingCompleted: false,
-              profileVisibility: "public",
-              messagePrivacy: "everyone",
-              connectionPrivacy: "everyone",
-              showLocation: true,
-              showSocials: true,
-              showActivity: true,
-              searchTokens: buildSearchTokens(fullName, username),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
+            // Atomically reserve unique username & create public profile + private settings
+            await runTransaction(db, async (tx) => {
+              const check = await tx.get(unameRef);
+              if (check.exists()) throw new Error(`@${username} was just taken. Please pick a different username in onboarding.`);
+              tx.set(unameRef, { uid: user.uid, createdAt: serverTimestamp() });
+              tx.set(doc(db, "users", user.uid), {
+                uid: user.uid,
+                displayName: fullName,
+                username,
+                bio: "",
+                country: "",
+                city: "",
+                photoURL: "",
+                coverURL: "",
+                website: "",
+                interests: [],
+                skills: [],
+                roles: [],
+                openToCollab: true,
+                followersCount: 0,
+                followingCount: 0,
+                connectionsCount: 0,
+                postsCount: 0,
+                role: "user",
+                status: "active",
+                isVerified: false,
+                onboardingCompleted: false,
+                profileVisibility: "public",
+                messagePrivacy: "everyone",
+                connectionPrivacy: "everyone",
+                showLocation: true,
+                showSocials: true,
+                showActivity: true,
+                searchTokens: buildSearchTokens(fullName, username),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+              });
+              tx.set(doc(db, "users", user.uid, "private", "settings"), {
+                email,
+                emailNotifications: true,
+                pushNotifications: true,
+                inAppNotifications: true,
+                autoplayVideos: true,
+                dataSaver: false,
+                theme: "dark",
+                updatedAt: serverTimestamp()
+              });
             });
-            tx.set(doc(db, "users", user.uid, "private", "settings"), {
-              email,
-              emailNotifications: true,
-              pushNotifications: true,
-              inAppNotifications: true,
-              autoplayVideos: true,
-              dataSaver: false,
-              theme: "dark",
-              updatedAt: serverTimestamp()
-            });
-          });
 
-          const verifyRes = await sendVerificationEmailReal(user);
-          trackEvent("sign_up", { method: "email" });
-          if (verifyRes.ok) {
-            toast(`Account created! We sent a real verification link to ${email}.`, "success", 5500);
-          } else {
-            toast(`Account created. ${verifyRes.error}`, "warning", 6000);
+            const verifyRes = await sendVerificationEmailReal(user, { force: true });
+            trackEvent("sign_up", { method: "email" });
+            if (verifyRes.ok) {
+              toast(`Account created! We sent a verification link to ${email}.`, "success", 5500);
+            } else {
+              toast(`Account created. ${verifyRes.error}`, "warning", 6000);
+            }
+          } finally {
+            pendingVerifyUids.delete(user.uid);
           }
         } catch (err) {
           showError(mapAuthError(err));
@@ -348,6 +361,14 @@ export function renderOnboarding(root, onComplete) {
   const user = state.user;
   const existing = state.profile || {};
   let step = 1;
+  let verifiedChannel = null;
+  let syncedVideoCount = 0;
+  let ytError = "";
+  let ytBusy = false;
+  let pushBusy = false;
+  let pushMessage = "";
+  let pushStatus = (typeof window !== "undefined" && "Notification" in window) ? Notification.permission : "unsupported";
+  let pushEnabledPref = pushStatus === "granted";
 
   const draft = {
     displayName: existing.displayName || user?.displayName || "",
@@ -364,6 +385,15 @@ export function renderOnboarding(root, onComplete) {
     openToCollab: existing.openToCollab !== false
   };
 
+  if (user?.uid) {
+    getVerifiedYouTubeAccount(user.uid).then((acct) => {
+      if (acct) {
+        verifiedChannel = acct;
+        if (step === 4) draw();
+      }
+    }).catch(() => {});
+  }
+
   const draw = () => {
     root.innerHTML = `
       <div class="onboarding-page">
@@ -373,12 +403,14 @@ export function renderOnboarding(root, onComplete) {
               <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" />
               <span class="brand-wordmark">Collab</span>
             </div>
-            <span class="meta-line">Step ${step} of 3</span>
+            <span class="meta-line">Step ${step} of 5</span>
           </div>
           <div class="onboarding-progress">
             <div class="onboarding-step-bar ${step >= 1 ? "done" : ""}"></div>
             <div class="onboarding-step-bar ${step >= 2 ? "done" : ""}"></div>
             <div class="onboarding-step-bar ${step >= 3 ? "done" : ""}"></div>
+            <div class="onboarding-step-bar ${step >= 4 ? "done" : ""}"></div>
+            <div class="onboarding-step-bar ${step >= 5 ? "done" : ""}"></div>
           </div>
 
           ${step === 1 ? `
@@ -444,7 +476,7 @@ export function renderOnboarding(root, onComplete) {
                 <button type="button" class="btn btn-accent" id="ob-next">Continue</button>
               </div>
             </div>
-          ` : `
+          ` : step === 3 ? `
             <h2 style="margin:0 0 4px;">Interests, roles &amp; skills</h2>
             <p class="auth-sub">Optional. Helps personalize your For You feed and collaborator discovery.</p>
             <div class="form-group">
@@ -473,8 +505,96 @@ export function renderOnboarding(root, onComplete) {
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary" id="ob-back">Back</button>
               <div style="display:flex;gap:8px;">
-                <button type="button" class="btn btn-ghost" id="ob-skip-finish">Skip &amp; finish</button>
-                <button type="button" class="btn btn-accent" id="ob-finish">Go to Collab</button>
+                <button type="button" class="btn btn-ghost" id="ob-skip">Skip</button>
+                <button type="button" class="btn btn-accent" id="ob-next">Continue</button>
+              </div>
+            </div>
+          ` : step === 4 ? `
+            <h2 style="margin:0 0 4px;">Verify your YouTube channel</h2>
+            <p class="auth-sub">Optional. Verify real ownership with Google to earn a verified creator badge and sync your latest videos to your Collab profile.</p>
+
+            ${verifiedChannel ? `
+              <div class="yt-channel-banner" style="margin-top:10px;margin-bottom:14px;">
+                ${verifiedChannel.thumbnailUrl ? `<img src="${esc(safeUrl(verifiedChannel.thumbnailUrl))}" alt="${esc(verifiedChannel.title)}" class="yt-channel-avatar" referrerpolicy="no-referrer" />` : `<div class="yt-channel-avatar" style="display:grid;place-items:center;background:var(--bg-soft);">${icon("video")}</div>`}
+                <div class="yt-channel-meta">
+                  <div class="yt-channel-name">
+                    <span>${esc(verifiedChannel.title || "YouTube Channel")}</span>
+                    <span class="verified-chip">${icon("check", "icon-sm")} Verified</span>
+                  </div>
+                  <div class="meta-line" style="margin-top:4px;">
+                    ${verifiedChannel.customUrl ? `<span>${esc(verifiedChannel.customUrl)}</span><span class="meta-sep">·</span>` : ""}
+                    <span>${formatCount(verifiedChannel.subscriberCount || 0)} subscribers</span>
+                    <span class="meta-sep">·</span>
+                    <span>${formatCount(verifiedChannel.videoCount || 0)} videos</span>
+                  </div>
+                  ${syncedVideoCount > 0 ? `<div class="form-hint" style="margin-top:4px;color:var(--success);">${syncedVideoCount} recent videos synced to your profile.</div>` : ""}
+                </div>
+              </div>
+            ` : `
+              <div class="ob-yt-box">
+                <div class="ob-yt-icon" aria-hidden="true">${icon("play")}</div>
+                <div style="flex:1;min-width:180px;">
+                  <strong style="display:block;font-size:15px;">Link &amp; verify with Google</strong>
+                  <span class="form-hint">Requests read-only YouTube access to verify your channel and pull your public uploads. You can also connect or disconnect anytime in Settings.</span>
+                </div>
+              </div>
+            `}
+
+            ${ytError ? `<div class="notice-bar notice-danger" style="margin-top:12px;"><span>${esc(ytError)}</span></div>` : ""}
+
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;">
+              <button type="button" class="btn ${verifiedChannel ? "btn-secondary" : "btn-primary"} btn-block" id="ob-yt-connect" ${ytBusy ? "disabled" : ""}>
+                ${ytBusy ? "Connecting to Google..." : verifiedChannel ? "Re-sync YouTube channel" : "Verify YouTube channel"}
+              </button>
+            </div>
+
+            <p id="ob-error" class="form-error" hidden></p>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" id="ob-back" ${ytBusy ? "disabled" : ""}>Back</button>
+              <div style="display:flex;gap:8px;">
+                ${!verifiedChannel ? `<button type="button" class="btn btn-ghost" id="ob-skip" ${ytBusy ? "disabled" : ""}>Skip</button>` : ""}
+                <button type="button" class="btn btn-accent" id="ob-next" ${ytBusy ? "disabled" : ""}>Continue</button>
+              </div>
+            </div>
+          ` : `
+            <h2 style="margin:0 0 4px;">Enable push notifications</h2>
+            <p class="auth-sub">Never miss a message, connection request, collaboration invite, or comment on your posts.</p>
+
+            <div class="ob-push-box">
+              <div class="ob-push-icon" aria-hidden="true">${icon("bell")}</div>
+              <div style="flex:1;min-width:180px;">
+                <strong style="display:block;font-size:15px;">
+                  ${pushStatus === "granted" ? "Notifications enabled" : pushStatus === "denied" ? "Notifications blocked in browser" : pushStatus === "unsupported" ? "Push notifications unavailable" : "Turn on real-time alerts"}
+                </strong>
+                <span class="form-hint">
+                  ${pushStatus === "granted"
+                    ? "You're all set to receive instant Collab updates. You can customize alerts anytime in Settings."
+                    : pushStatus === "denied"
+                      ? "Your browser currently blocks notifications for this site. Click the site settings icon in your address bar to allow them."
+                      : pushStatus === "unsupported"
+                        ? "This browser does not support Web Push notifications. You'll still get real-time in-app alerts inside Collab."
+                        : "Tap the button below and choose Allow when your browser asks for permission. You can change this anytime in Settings."}
+                </span>
+              </div>
+              ${pushStatus === "granted" ? `<span class="verified-chip">${icon("check", "icon-sm")} Allowed</span>` : ""}
+            </div>
+
+            ${pushMessage ? `<div class="notice-bar ${pushStatus === "granted" ? "notice-success" : "notice-warning"}" style="margin-top:12px;"><span>${esc(pushMessage)}</span></div>` : ""}
+
+            ${pushStatus !== "granted" && pushStatus !== "unsupported" ? `
+              <div style="margin-top:14px;">
+                <button type="button" class="btn btn-primary btn-block" id="ob-push-enable" ${pushBusy ? "disabled" : ""}>
+                  ${pushBusy ? "Requesting permission..." : "Enable push notifications"}
+                </button>
+              </div>
+            ` : ""}
+
+            <p id="ob-error" class="form-error" hidden></p>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:20px;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" id="ob-back" ${pushBusy ? "disabled" : ""}>Back</button>
+              <div style="display:flex;gap:8px;">
+                ${pushStatus !== "granted" ? `<button type="button" class="btn btn-ghost" id="ob-skip-finish" ${pushBusy ? "disabled" : ""}>Not now</button>` : ""}
+                <button type="button" class="btn btn-accent" id="ob-finish" ${pushBusy ? "disabled" : ""}>Go to Collab</button>
               </div>
             </div>
           `}
@@ -571,8 +691,37 @@ export function renderOnboarding(root, onComplete) {
         });
       });
 
-      const finish = async (btn) => {
+      root.querySelector("#ob-skip").addEventListener("click", () => { step = 4; draw(); });
+      root.querySelector("#ob-next").addEventListener("click", () => {
         draft.openToCollab = root.querySelector("#ob-collab").checked;
+        step = 4;
+        draw();
+      });
+    }
+
+    if (step === 4) {
+      root.querySelector("#ob-yt-connect")?.addEventListener("click", async () => {
+        ytError = "";
+        ytBusy = true;
+        draw();
+        const res = await connectAndVerifyYouTube();
+        ytBusy = false;
+        if (res.ok) {
+          verifiedChannel = res.channel;
+          syncedVideoCount = (res.videos || []).length;
+          toast(`Verified ${res.channel.title} and synced ${syncedVideoCount} videos!`, "success");
+        } else {
+          ytError = res.error || "Could not verify YouTube channel.";
+        }
+        draw();
+      });
+
+      root.querySelector("#ob-skip")?.addEventListener("click", () => { step = 5; draw(); });
+      root.querySelector("#ob-next")?.addEventListener("click", () => { step = 5; draw(); });
+    }
+
+    if (step === 5) {
+      const finish = async (btn) => {
         btn.disabled = true;
         btn.textContent = "Saving profile...";
         try {
@@ -633,7 +782,7 @@ export function renderOnboarding(root, onComplete) {
             email: user.email || "",
             theme: "dark",
             emailNotifications: true,
-            pushNotifications: true,
+            pushNotifications: pushEnabledPref,
             inAppNotifications: true,
             autoplayVideos: true,
             dataSaver: false,
@@ -657,8 +806,30 @@ export function renderOnboarding(root, onComplete) {
         }
       };
 
-      root.querySelector("#ob-finish").addEventListener("click", (e) => finish(e.currentTarget));
-      root.querySelector("#ob-skip-finish").addEventListener("click", (e) => finish(e.currentTarget));
+      root.querySelector("#ob-push-enable")?.addEventListener("click", async () => {
+        pushMessage = "";
+        pushBusy = true;
+        draw();
+        const res = await requestPushPermission();
+        pushBusy = false;
+        if (typeof window !== "undefined" && "Notification" in window) {
+          pushStatus = Notification.permission;
+        }
+        if (res.ok) {
+          pushEnabledPref = true;
+          pushMessage = res.fcmConnected
+            ? "Push notifications enabled!"
+            : (res.reason || "Browser notifications enabled.");
+          toast(res.fcmConnected ? "Push notifications enabled!" : "Browser notifications enabled!", "success");
+        } else {
+          pushEnabledPref = false;
+          pushMessage = res.reason || "Notifications were not enabled.";
+        }
+        draw();
+      });
+
+      root.querySelector("#ob-finish")?.addEventListener("click", (e) => finish(e.currentTarget));
+      root.querySelector("#ob-skip-finish")?.addEventListener("click", (e) => finish(e.currentTarget));
     }
   };
 
@@ -667,9 +838,14 @@ export function renderOnboarding(root, onComplete) {
 
 const VERIFY_COOLDOWN_MS = 60000;
 const VERIFY_COOLDOWN_KEY = "collab_email_verify_sent_at";
+const VERIFY_EMAIL_KEY = "collab_email_verify_addr";
+const pendingVerifyUids = new Set();
+const verifySendWaiters = new Map();
 
-export function getVerificationCooldownLeft() {
+export function getVerificationCooldownLeft(email = "") {
   try {
+    const savedEmail = sessionStorage.getItem(VERIFY_EMAIL_KEY) || "";
+    if (email && savedEmail && savedEmail !== email) return 0;
     const last = Number(sessionStorage.getItem(VERIFY_COOLDOWN_KEY) || 0);
     const left = Math.ceil((last + VERIFY_COOLDOWN_MS - Date.now()) / 1000);
     return left > 0 ? left : 0;
@@ -678,12 +854,32 @@ export function getVerificationCooldownLeft() {
   }
 }
 
-export async function sendVerificationEmailReal(user = state.user) {
+export function wasVerificationRecentlySent(email = "") {
+  try {
+    const savedEmail = sessionStorage.getItem(VERIFY_EMAIL_KEY) || "";
+    const last = Number(sessionStorage.getItem(VERIFY_COOLDOWN_KEY) || 0);
+    if (!last) return false;
+    if (email && savedEmail && savedEmail !== email) return false;
+    return Date.now() - last < 15 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
+export function shouldRequireEmailVerification(user) {
+  if (!user || user.emailVerified) return false;
+  const providers = (user.providerData || []).map((p) => p.providerId);
+  // Google accounts already verify email ownership; require verification for email/password accounts
+  if (providers.includes("google.com") && !providers.includes("password")) return false;
+  return Boolean(user.email);
+}
+
+export async function sendVerificationEmailReal(user = state.user, { force = false } = {}) {
   if (!user) return { ok: false, error: "Please sign in first." };
   if (user.emailVerified) return { ok: true, alreadyVerified: true };
 
-  const cooldown = getVerificationCooldownLeft();
-  if (cooldown > 0) {
+  const cooldown = getVerificationCooldownLeft(user.email || "");
+  if (!force && cooldown > 0) {
     return { ok: false, cooldown, error: `Please wait ${cooldown}s before requesting another verification email.` };
   }
 
@@ -692,46 +888,262 @@ export async function sendVerificationEmailReal(user = state.user) {
     handleCodeInApp: false
   };
 
+  let sent = false;
+  let lastErr = null;
   try {
     await sendEmailVerification(user, actionCodeSettings);
+    sent = true;
   } catch (err) {
-    // Fallback without continue URL if current host is not yet on Firebase authorized domains
-    if (err?.code === "auth/unauthorized-continue-uri" || err?.code === "auth/invalid-continue-uri") {
+    lastErr = err;
+    // Always fall back to Firebase's built-in hosted action page if the current
+    // origin/continue URL isn't authorized in Firebase Console yet
+    const fallbackCodes = [
+      "auth/unauthorized-continue-uri",
+      "auth/invalid-continue-uri",
+      "auth/missing-continue-uri",
+      "auth/unauthorized-domain"
+    ];
+    if (fallbackCodes.includes(err?.code)) {
       try {
         await sendEmailVerification(user);
+        sent = true;
+        lastErr = null;
       } catch (fallbackErr) {
-        return { ok: false, error: mapAuthError(fallbackErr) };
+        lastErr = fallbackErr;
       }
-    } else {
-      return { ok: false, error: mapAuthError(err) };
     }
+  }
+
+  if (!sent) {
+    const failRes = { ok: false, error: mapAuthError(lastErr) };
+    const notify = verifySendWaiters.get(user.uid);
+    if (notify) { verifySendWaiters.delete(user.uid); notify(failRes); }
+    return failRes;
   }
 
   try {
     sessionStorage.setItem(VERIFY_COOLDOWN_KEY, String(Date.now()));
+    sessionStorage.setItem(VERIFY_EMAIL_KEY, user.email || "");
   } catch {}
-  return { ok: true, email: user.email };
+  const okRes = { ok: true, email: user.email };
+  const notify = verifySendWaiters.get(user.uid);
+  if (notify) { verifySendWaiters.delete(user.uid); notify(okRes); }
+  return okRes;
 }
 
 export async function checkEmailVerifiedReal() {
-  if (!state.user) return { verified: false, error: "Not signed in." };
+  const user = auth.currentUser || state.user;
+  if (!user) return { verified: false, error: "Not signed in." };
+  state.user = user;
   try {
-    await state.user.reload();
-    await state.user.getIdToken(true);
-    if (state.user.emailVerified) {
-      await updateDoc(doc(db, "users", state.user.uid), {
+    await user.reload();
+    await user.getIdToken(true);
+    if (user.emailVerified) {
+      await updateDoc(doc(db, "users", user.uid), {
         emailVerified: true,
         emailVerifiedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       }).catch(() => {});
       if (state.profile) state.profile.emailVerified = true;
-      invalidateUserCache(state.user.uid);
+      invalidateUserCache(user.uid);
+      try {
+        sessionStorage.removeItem(VERIFY_COOLDOWN_KEY);
+        sessionStorage.removeItem(VERIFY_EMAIL_KEY);
+      } catch {}
       return { verified: true };
     }
     return { verified: false };
   } catch (err) {
     return { verified: false, error: mapAuthError(err) };
   }
+}
+
+let activeVerifyScreenCleanup = null;
+
+export function clearEmailVerificationScreen() {
+  if (activeVerifyScreenCleanup) {
+    activeVerifyScreenCleanup();
+    activeVerifyScreenCleanup = null;
+  }
+}
+
+export function renderEmailVerificationScreen(root, user, onVerified) {
+  clearEmailVerificationScreen();
+
+  let countdownTimer = null;
+  let pollTimer = null;
+  let stopped = false;
+
+  const cleanup = () => {
+    stopped = true;
+    if (countdownTimer) clearInterval(countdownTimer);
+    if (pollTimer) clearInterval(pollTimer);
+    document.removeEventListener("visibilitychange", onVisible);
+    verifySendWaiters.delete(user.uid);
+    countdownTimer = null;
+    pollTimer = null;
+  };
+  activeVerifyScreenCleanup = cleanup;
+
+  const updateResendBtn = () => {
+    const btn = root.querySelector("#ev-resend-btn");
+    if (!btn) return;
+    const wait = getVerificationCooldownLeft(user.email || "");
+    if (wait > 0) {
+      btn.disabled = true;
+      btn.textContent = `Resend email (${wait}s)`;
+    } else {
+      btn.disabled = false;
+      btn.textContent = "Resend verification email";
+    }
+  };
+
+  const startCountdown = () => {
+    if (countdownTimer) clearInterval(countdownTimer);
+    updateResendBtn();
+    countdownTimer = setInterval(() => {
+      if (stopped) return clearInterval(countdownTimer);
+      updateResendBtn();
+      if (getVerificationCooldownLeft(user.email || "") <= 0) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+    }, 1000);
+  };
+
+  const setStatus = (msg, type = "info") => {
+    const el = root.querySelector("#ev-status");
+    if (!el) return;
+    if (!msg) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = `notice-bar ${type === "error" ? "notice-danger" : type === "success" ? "notice-success" : ""}`;
+    el.innerHTML = `<span>${esc(msg)}</span>`;
+  };
+
+  const verifyNow = async (manual = false) => {
+    if (stopped) return;
+    const btn = root.querySelector("#ev-check-btn");
+    if (manual && btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking...";
+    }
+    const res = await checkEmailVerifiedReal();
+    if (stopped) return;
+    if (res.verified) {
+      cleanup();
+      toast("Email verified! Welcome to Collab.", "success");
+      if (typeof onVerified === "function") onVerified();
+      return;
+    }
+    if (manual) {
+      setStatus(res.error || "Not verified yet. Open the verification email in your inbox, click the link, then check again.", "info");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "I've verified my email";
+      }
+    }
+  };
+
+  const onVisible = () => {
+    if (document.visibilityState === "visible") verifyNow(false);
+  };
+
+  root.innerHTML = `
+    <div class="onboarding-page">
+      <div class="onboarding-card verify-screen-card">
+        <div class="verify-brand-top">
+          <div class="brand-lockup">
+            <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" />
+            <span class="brand-wordmark">Collab</span>
+          </div>
+          <span class="meta-accent" style="font-size:12.5px;font-weight:600;">Email Verification</span>
+        </div>
+
+        <div class="verify-icon-orb" aria-hidden="true">
+          ${icon("mail", "icon-lg")}
+        </div>
+
+        <h2 class="verify-screen-title">Check your inbox</h2>
+        <p class="auth-sub" style="margin-bottom:14px;">
+          Before continuing, verify your real email address by clicking the link we sent to:
+        </p>
+        <div class="verify-email-chip">${esc(user.email || "")}</div>
+
+        <div class="verify-steps">
+          <div class="install-guide-step"><span class="install-step-num">1</span><span>Open the email from <strong>Collab</strong> (check Spam or Promotions if you don't see it).</span></div>
+          <div class="install-guide-step"><span class="install-step-num">2</span><span>Click the verification link inside the message.</span></div>
+          <div class="install-guide-step"><span class="install-step-num">3</span><span>Return here — we'll detect it automatically, or tap the button below.</span></div>
+        </div>
+
+        <div id="ev-status" hidden style="margin-top:14px;"></div>
+
+        <div class="verify-screen-actions">
+          <button type="button" class="btn btn-accent btn-block" id="ev-check-btn">I've verified my email</button>
+          <button type="button" class="btn btn-secondary btn-block" id="ev-resend-btn">Resend verification email</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ev-signout-btn" style="align-self:center;margin-top:4px;">Use a different email / Sign out</button>
+        </div>
+
+        <p class="form-hint" style="text-align:center;margin:14px 0 0;">Waiting for verification automatically...</p>
+      </div>
+    </div>
+  `;
+
+  root.querySelector("#ev-check-btn")?.addEventListener("click", () => verifyNow(true));
+  root.querySelector("#ev-signout-btn")?.addEventListener("click", () => {
+    cleanup();
+    logoutUser();
+  });
+  root.querySelector("#ev-resend-btn")?.addEventListener("click", async () => {
+    const btn = root.querySelector("#ev-resend-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Sending..."; }
+    const res = await sendVerificationEmailReal(user);
+    if (res.ok) {
+      setStatus(`Verification link sent to ${user.email}. Check your inbox and spam folder.`, "success");
+      toast("Verification email sent.", "success");
+      startCountdown();
+    } else {
+      setStatus(res.error, "error");
+      updateResendBtn();
+    }
+  });
+
+  // Auto-send immediately if this user hasn't just had an email sent (and signup isn't already sending one)
+  if (wasVerificationRecentlySent(user.email || "")) {
+    setStatus(`Verification link sent to ${user.email}.`, "success");
+    startCountdown();
+  } else if (pendingVerifyUids.has(user.uid)) {
+    setStatus(`Sending verification email to ${user.email}...`, "info");
+    verifySendWaiters.set(user.uid, (res) => {
+      if (stopped) return;
+      if (res.ok) {
+        setStatus(`Verification link sent to ${user.email}. Check your inbox and spam folder.`, "success");
+        startCountdown();
+      } else {
+        setStatus(res.error, "error");
+        updateResendBtn();
+      }
+    });
+  } else {
+    setStatus(`Sending verification email to ${user.email}...`, "info");
+    sendVerificationEmailReal(user).then((res) => {
+      if (stopped) return;
+      if (res.ok) {
+        setStatus(`Verification link sent to ${user.email}. Check your inbox and spam folder.`, "success");
+        startCountdown();
+      } else {
+        setStatus(res.error, "error");
+        updateResendBtn();
+      }
+    });
+  }
+
+  // Listen for tab focus and gently poll every 4 seconds so verification feels instant
+  document.addEventListener("visibilitychange", onVisible);
+  pollTimer = setInterval(() => {
+    if (!stopped && document.visibilityState === "visible") {
+      verifyNow(false);
+    }
+  }, 4000);
 }
 
 let activeVerifyFocusListener = null;

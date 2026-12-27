@@ -28,6 +28,8 @@ export default defineConfig(() => {
           for (const staticFile of [
             'sw.js',
             'manifest.json',
+            'privacy.html',
+            'terms.html',
             'icon-192.png',
             'icon-512.png',
             'icon-maskable-512.png',

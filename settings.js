@@ -647,11 +647,11 @@ export function renderHelp(container) {
         </details>
         <details class="faq-item">
           <summary>Terms of Service</summary>
-          <p>You retain ownership of content you upload and grant Collab permission to display it according to your chosen visibility settings. Collab may remove prohibited content or suspend abusive accounts.</p>
+          <p>You retain ownership of content you upload and grant Collab permission to display it according to your chosen visibility settings. Collab may remove prohibited content or suspend abusive accounts. <a href="./terms.html" class="rich-link">Read full Terms of Service</a>.</p>
         </details>
         <details class="faq-item">
           <summary>Privacy Policy</summary>
-          <p>Collab stores account credentials securely via Firebase Authentication, private settings in access-restricted Firestore documents, and media assets on Cloudinary. You can update visibility controls or delete your account anytime in Settings.</p>
+          <p>Collab stores account credentials securely via Firebase Authentication, private settings in access-restricted Firestore documents, and media assets on Cloudinary. You can update visibility controls or delete your account anytime in Settings. <a href="./privacy.html" class="rich-link">Read full Privacy Policy</a>.</p>
         </details>
       </div>
     </div>

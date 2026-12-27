@@ -69,23 +69,45 @@ export function startNotificationBadgeListener(onCountChange) {
 }
 
 export async function requestPushPermission() {
-  if (!("Notification" in window)) {
-    return { ok: false, reason: "This browser does not support push notifications." };
-  }
-  if (!FCM_VAPID_KEY) {
-    return {
-      ok: false,
-      needsConfig: true,
-      reason: "Firebase Cloud Messaging VAPID key is not yet configured in firebase.js. Add your Web Push certificate key from Firebase Console > Project Settings > Cloud Messaging."
-    };
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return { ok: false, unsupported: true, reason: "This browser does not support push notifications." };
   }
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
-    return { ok: false, reason: "Notification permission was declined in the browser." };
+    return {
+      ok: false,
+      permission,
+      reason: permission === "denied"
+        ? "Notifications are blocked in your browser settings. You can enable them anytime from the site permissions icon in your address bar."
+        : "Notification permission was dismissed. You can enable it anytime in Settings."
+    };
   }
+
+  if (state.user) {
+    await setDoc(doc(db, "users", state.user.uid, "private", "settings"), {
+      pushNotifications: true,
+      updatedAt: serverTimestamp()
+    }, { merge: true }).catch(() => {});
+  }
+
+  if (!FCM_VAPID_KEY) {
+    return {
+      ok: true,
+      permission: "granted",
+      fcmConnected: false,
+      needsConfig: true,
+      reason: "Browser notifications allowed! For closed-tab background push delivery, add your Web Push (VAPID) key in firebase.js (Firebase Console > Project Settings > Cloud Messaging)."
+    };
+  }
+
   const msg = await ensureMessaging();
   if (!msg) {
-    return { ok: false, reason: "Firebase Messaging is not supported in this browser context." };
+    return {
+      ok: true,
+      permission: "granted",
+      fcmConnected: false,
+      reason: "Browser notifications allowed, though Firebase Messaging is not supported in this browser context."
+    };
   }
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -96,9 +118,14 @@ export async function requestPushPermission() {
         updatedAt: serverTimestamp()
       }, { merge: true });
     }
-    return { ok: true, token };
+    return { ok: true, permission: "granted", fcmConnected: true, token };
   } catch (err) {
-    return { ok: false, reason: err.message || "Could not obtain FCM token." };
+    return {
+      ok: true,
+      permission: "granted",
+      fcmConnected: false,
+      reason: err.message || "Browser notifications allowed, but could not obtain FCM token."
+    };
   }
 }
 

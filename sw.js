@@ -1,9 +1,10 @@
 // Collab Service Worker — App shell caching only (subpath-safe relative paths).
 // Never caches Firebase, Firestore, Auth, or Cloudinary API responses or private user data.
-const CACHE_VERSION = 'collab-shell-v10';
+const CACHE_VERSION = 'collab-shell-v11';
 const APP_SHELL = [
   './',
   './index.html',
+  './app.html',
   './style.css',
   './manifest.json',
   './icon-192.png',
@@ -58,18 +59,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first with cached ./index.html offline fallback
+  // Navigation requests: network-first with matching cached HTML offline fallback
   if (req.mode === 'navigate') {
+    const isAppRoute = url.pathname.endsWith('/app.html');
+    const cacheKey = isAppRoute ? './app.html' : './index.html';
     event.respondWith(
       fetch(req)
         .then((res) => {
           if (res.ok && url.origin === self.location.origin) {
             const copy = res.clone();
-            caches.open(CACHE_VERSION).then((c) => c.put('./index.html', copy)).catch(() => {});
+            caches.open(CACHE_VERSION).then((c) => c.put(cacheKey, copy)).catch(() => {});
           }
           return res;
         })
-        .catch(() => caches.match('./index.html').then((cached) => cached || offlineFallbackResponse()))
+        .catch(() => caches.match(cacheKey).then((cached) => cached || offlineFallbackResponse()))
     );
     return;
   }
@@ -100,7 +103,7 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  let payload = { title: 'Collab', body: 'You have a new notification.', url: './#notifications' };
+  let payload = { title: 'Collab', body: 'You have a new notification.', url: './app.html#notifications' };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -126,7 +129,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || './#notifications';
+  const targetUrl = (event.notification.data && event.notification.data.url) || './app.html#notifications';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {

@@ -3,7 +3,7 @@
   "name": "Collab — Create together. Grow together.",
   "short_name": "Collab",
   "description": "Social networking and creator collaboration platform for discovering people, sharing videos and images, real-time messaging, communities, and project workspaces.",
-  "start_url": "./",
+  "start_url": "./app.html#home",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -34,22 +34,22 @@
     {
       "name": "Home Feed",
       "short_name": "Home",
-      "url": "./#home"
+      "url": "./app.html#home"
     },
     {
       "name": "Discover Creators",
       "short_name": "Discover",
-      "url": "./#discover"
+      "url": "./app.html#discover"
     },
     {
       "name": "Chats",
       "short_name": "Chats",
-      "url": "./#chats"
+      "url": "./app.html#chats"
     },
     {
       "name": "Collaborations",
       "short_name": "Collab",
-      "url": "./#collaborations"
+      "url": "./app.html#collaborations"
     }
   ]
 }

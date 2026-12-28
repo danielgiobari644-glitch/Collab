@@ -3,21 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Collab — Create together. Grow together.</title>
-    <meta name="description" content="Create together. Grow together. Social networking, creator discovery, real-time messaging, video sharing, communities, and collaboration workspaces." />
-    <meta property="og:title" content="Collab — Create together. Grow together." />
-    <meta property="og:description" content="Connect with creators, share videos and images, message in real time, join communities, and collaborate on projects." />
+    <title>Collab — Connect. Collaborate. Grow.</title>
+    <meta name="description" content="Discover amazing people, share your world, build communities, and work together on projects — all in one place." />
+    <meta property="og:title" content="Collab — Connect. Collaborate. Grow." />
+    <meta property="og:description" content="Discover amazing people, share your world, build communities, and work together on projects — all in one place." />
     <meta property="og:type" content="website" />
     <meta property="og:image" content="./Neon_Collab_Play_Logo_dd5c4a45.png" />
     <meta name="twitter:card" content="summary_large_image" />
 
     <!-- PWA & Mobile Meta -->
     <link rel="manifest" href="./manifest.json" />
-    <meta name="theme-color" content="#09090D" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Collab" />
+    <meta name="theme-color" content="#000000" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="./icon-192.png" />
 
@@ -27,59 +23,379 @@
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
     <link rel="stylesheet" href="./style.css" />
+    <script>
+      // Forward legacy email-verification action links and dashboard hashes straight to ./app.html
+      (function () {
+        var qs = window.location.search || "";
+        var h = (window.location.hash || "").replace(/^#\/?/, "").split("?")[0].split("/")[0].toLowerCase();
+        var appHashes = [
+          "home", "login", "signin", "signup", "register", "auth", "reset",
+          "discover", "videos", "post", "profile", "chats", "notifications",
+          "communities", "community", "collaborations", "opportunity",
+          "projects", "project", "saved", "settings", "admin"
+        ];
+        if (qs.indexOf("mode=verifyEmail") !== -1 || appHashes.indexOf(h) !== -1) {
+          window.location.replace("./app.html" + qs + window.location.hash);
+        }
+      })();
+    </script>
   </head>
-  <body>
-    <noscript>
-      <div style="background:#09090D;color:#FFFFFF;font-family:system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center;">
-        <p>Collab requires JavaScript enabled to run real-time feeds, messaging, and collaboration workspaces.</p>
+  <body class="lp-body-root">
+    <div id="landing-root">
+      <div class="lp-page">
+        <!-- Subtle sweeping purple-to-magenta background ribbon -->
+        <svg class="lp-bg-curves" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="lpRibbonA" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#4A00B8" stop-opacity="0" />
+              <stop offset="48%" stop-color="#7B1FA2" stop-opacity="0.32" />
+              <stop offset="100%" stop-color="#E6007A" stop-opacity="0.58" />
+            </linearGradient>
+            <linearGradient id="lpRibbonB" x1="15%" y1="100%" x2="95%" y2="10%">
+              <stop offset="0%" stop-color="#3A0088" stop-opacity="0" />
+              <stop offset="55%" stop-color="#9C14C8" stop-opacity="0.26" />
+              <stop offset="100%" stop-color="#FF0080" stop-opacity="0.46" />
+            </linearGradient>
+            <radialGradient id="lpRightGlow" cx="84%" cy="38%" r="42%">
+              <stop offset="0%" stop-color="#D1007E" stop-opacity="0.26" />
+              <stop offset="45%" stop-color="#6A00A8" stop-opacity="0.14" />
+              <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="1440" height="820" fill="url(#lpRightGlow)" />
+          <path d="M560 820 C760 560, 960 400, 1440 245 L1440 435 C1060 505, 850 630, 695 820 Z" fill="url(#lpRibbonA)" />
+          <path d="M680 820 C880 610, 1110 470, 1440 390 L1440 535 C1180 570, 990 665, 845 820 Z" fill="url(#lpRibbonB)" />
+        </svg>
+
+        <!-- Header: ONLY place on the homepage where the official logo & brand name appear -->
+        <header class="lp-header" id="lp-header">
+          <div class="lp-container lp-header-inner">
+            <a href="./" class="lp-brand" id="lp-brand-home" aria-label="Collab Home">
+              <img src="./Neon_Collab_Play_Logo_dd5c4a45.png" alt="Collab" class="lp-brand-img" />
+              <span class="lp-brand-name">Collab</span>
+            </a>
+
+            <nav class="lp-nav" aria-label="Primary navigation">
+              <a href="./" class="lp-nav-link active" data-lp-nav="home">Home</a>
+              <a href="#about" class="lp-nav-link" data-lp-nav="about">About</a>
+              <a href="#features" class="lp-nav-link" data-lp-nav="features">Features</a>
+              <a href="#help" class="lp-nav-link" data-lp-nav="help">Help</a>
+              <a href="https://collab-sigma-one.vercel.app/privacy.html" class="lp-nav-link" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+            </nav>
+
+            <div class="lp-header-actions">
+              <a href="./app.html#login" class="lp-cta-btn lp-cta-header">
+                <span>Explore Collab</span>
+                <span aria-hidden="true">&rarr;</span>
+              </a>
+              <button type="button" class="lp-menu-toggle" id="lp-menu-toggle" aria-expanded="false" aria-controls="lp-mobile-drawer" aria-label="Toggle navigation menu">
+                <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="lp-mobile-drawer" id="lp-mobile-drawer" hidden>
+            <a href="./" class="lp-drawer-link active" data-lp-nav="home">Home</a>
+            <a href="#about" class="lp-drawer-link" data-lp-nav="about">About</a>
+            <a href="#features" class="lp-drawer-link" data-lp-nav="features">Features</a>
+            <a href="#help" class="lp-drawer-link" data-lp-nav="help">Help</a>
+            <a href="https://collab-sigma-one.vercel.app/privacy.html" class="lp-drawer-link" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+            <a href="./app.html#login" class="lp-cta-btn lp-drawer-cta">
+              <span>Explore Collab</span>
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+        </header>
+
+        <main class="lp-main">
+          <!-- Hero Section (No repeated logo or wordmark) -->
+          <section class="lp-hero" id="lp-home">
+            <div class="lp-container lp-hero-grid">
+              <div class="lp-hero-copy">
+                <h1 class="lp-hero-title">
+                  Connect. <span class="lp-grad-text">Collaborate.</span> Grow.
+                </h1>
+                <p class="lp-hero-desc">
+                  Discover amazing people, share your world, build communities, and work together on projects &mdash; all in one place.
+                </p>
+                <div class="lp-hero-action">
+                  <a href="./app.html#login" class="lp-cta-btn lp-cta-hero">
+                    <span>Explore Collab</span>
+                    <span aria-hidden="true">&rarr;</span>
+                  </a>
+                </div>
+              </div>
+
+              <!-- Subtle brand-complementary geometric visual (no logo, no text repetition) -->
+              <div class="lp-hero-visual" aria-hidden="true">
+                <div class="lp-visual-frame">
+                  <svg class="lp-network-svg" viewBox="0 0 420 340" fill="none">
+                    <defs>
+                      <linearGradient id="lpArcGrad" x1="0" y1="340" x2="420" y2="0" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#8B1FE8" stop-opacity="0.9" />
+                        <stop offset="100%" stop-color="#F00083" stop-opacity="0.95" />
+                      </linearGradient>
+                      <linearGradient id="lpFrameStroke" x1="0" y1="0" x2="420" y2="340" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#9B24F5" stop-opacity="0.55" />
+                        <stop offset="100%" stop-color="#F00083" stop-opacity="0.55" />
+                      </linearGradient>
+                    </defs>
+                    <rect x="34" y="26" width="352" height="288" rx="44" fill="#0B0911" fill-opacity="0.62" stroke="url(#lpFrameStroke)" stroke-width="1.25" />
+                    <path d="M84 226 C140 94, 260 250, 336 112" stroke="url(#lpArcGrad)" stroke-width="2" stroke-linecap="round" opacity="0.85" />
+                    <path d="M84 132 C164 218, 250 100, 336 220" stroke="url(#lpArcGrad)" stroke-width="1.4" stroke-linecap="round" opacity="0.4" />
+                    <rect x="136" y="106" width="148" height="104" rx="28" fill="#13101B" stroke="rgba(255,255,255,0.14)" stroke-width="1.2" />
+                    <path d="M196 134 L240 158 L196 182 Z" fill="#FFFFFF" />
+                    <rect x="272" y="132" width="44" height="5" rx="2.5" fill="#9B24F5" />
+                    <rect x="292" y="150" width="32" height="5" rx="2.5" fill="#F00083" />
+                    <circle cx="84" cy="226" r="5" fill="#9B24F5" />
+                    <circle cx="336" cy="112" r="5" fill="#F00083" />
+                    <circle cx="84" cy="132" r="3.5" fill="rgba(255,255,255,0.45)" />
+                    <circle cx="336" cy="220" r="3.5" fill="rgba(255,255,255,0.45)" />
+                    <rect x="128" y="242" width="164" height="6" rx="3" fill="rgba(255,255,255,0.16)" />
+                    <rect x="164" y="260" width="92" height="5" rx="2.5" fill="rgba(255,255,255,0.09)" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Features Strip (5 concise horizontal features with subtle vertical hairlines) -->
+          <section class="lp-features" id="features" aria-label="Key features">
+            <div class="lp-container">
+              <div class="lp-features-row">
+                <div class="lp-feature-item">
+                  <div class="lp-feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                      <circle cx="9" cy="7" r="4" />
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                    </svg>
+                  </div>
+                  <h2 class="lp-feature-title">Discover &amp; Connect</h2>
+                  <p class="lp-feature-desc">Find and connect with interesting people.</p>
+                </div>
+
+                <div class="lp-feature-item">
+                  <div class="lp-feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      <line x1="8" y1="9" x2="16" y2="9" />
+                      <line x1="8" y1="13" x2="13" y2="13" />
+                    </svg>
+                  </div>
+                  <h2 class="lp-feature-title">Share Content</h2>
+                  <p class="lp-feature-desc">Share posts, images and videos with the community.</p>
+                </div>
+
+                <div class="lp-feature-item">
+                  <div class="lp-feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="8" r="3" />
+                      <circle cx="6" cy="10" r="2.2" />
+                      <circle cx="18" cy="10" r="2.2" />
+                      <path d="M8 19v-1.2a4 4 0 0 1 8 0V19" />
+                      <path d="M2.5 19v-.8a3 3 0 0 1 3-3" />
+                      <path d="M21.5 19v-.8a3 3 0 0 0-3-3" />
+                    </svg>
+                  </div>
+                  <h2 class="lp-feature-title">Build Communities</h2>
+                  <p class="lp-feature-desc">Create and participate in communities.</p>
+                </div>
+
+                <div class="lp-feature-item">
+                  <div class="lp-feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="m11 17 2 2a1 1 0 1 0 3-3" />
+                      <path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4" />
+                      <path d="m21 3 1 11h-2" />
+                      <path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3" />
+                      <path d="M3 4h8" />
+                    </svg>
+                  </div>
+                  <h2 class="lp-feature-title">Collaborate Together</h2>
+                  <p class="lp-feature-desc">Connect with people and work together.</p>
+                </div>
+
+                <div class="lp-feature-item">
+                  <div class="lp-feature-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="2" y="7" width="20" height="14" rx="2" />
+                      <path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2" />
+                      <line x1="2" y1="12" x2="22" y2="12" />
+                    </svg>
+                  </div>
+                  <h2 class="lp-feature-title">Manage Projects</h2>
+                  <p class="lp-feature-desc">Organise and manage collaborative projects.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Privacy Transparency Section -->
+          <section class="lp-privacy-section" id="privacy" aria-labelledby="lp-privacy-title">
+            <div class="lp-container">
+              <div class="lp-privacy-card">
+                <div class="lp-privacy-icon-wrap" aria-hidden="true">
+                  <svg class="lp-shield-icon" viewBox="0 0 48 48" fill="none">
+                    <defs>
+                      <linearGradient id="lpShieldStroke" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#B026FF" />
+                        <stop offset="100%" stop-color="#FF0080" />
+                      </linearGradient>
+                      <linearGradient id="lpShieldFill" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#8B1FE8" stop-opacity="0.22" />
+                        <stop offset="100%" stop-color="#E6007A" stop-opacity="0.16" />
+                      </linearGradient>
+                    </defs>
+                    <path d="M24 4 8 10.5V22c0 10.4 6.8 18.7 16 22 9.2-3.3 16-11.6 16-22V10.5L24 4Z" fill="url(#lpShieldFill)" stroke="url(#lpShieldStroke)" stroke-width="2.2" />
+                    <rect x="17.5" y="21.5" width="13" height="10.5" rx="2.5" fill="#FFFFFF" />
+                    <path d="M20.5 21.5v-3a3.5 3.5 0 0 1 7 0v3" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" />
+                  </svg>
+                </div>
+
+                <div class="lp-privacy-body">
+                  <h2 class="lp-privacy-title" id="lp-privacy-title">Your <span class="lp-grad-text">Privacy</span> Matters</h2>
+                  <p class="lp-privacy-lead">
+                    We collect only the information needed to run core features and protect your account. You remain in control of your visibility settings and data at any time.
+                  </p>
+                  <ul class="lp-privacy-list">
+                    <li>Account information is used to create and manage your account and email verification.</li>
+                    <li>Profile information helps others discover and connect with you.</li>
+                    <li>Content and media you upload power posts, images, and video sharing.</li>
+                    <li>Messages support private direct chats and group communication.</li>
+                    <li>Optional connected social accounts (such as YouTube) are used only for features you authorize.</li>
+                    <li>Security information helps protect accounts, enforce access rules, and prevent abuse.</li>
+                    <li>You can manage available privacy settings and request access to or deletion of your data anytime.</li>
+                  </ul>
+                </div>
+
+                <div class="lp-privacy-divider" aria-hidden="true"></div>
+
+                <div class="lp-privacy-link-col">
+                  <svg class="lp-shield-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                  <div class="lp-privacy-link-copy">
+                    <span class="lp-privacy-link-label">Read our</span>
+                    <a href="https://collab-sigma-one.vercel.app/privacy.html" target="_blank" rel="noopener noreferrer" class="lp-privacy-link">
+                      Privacy Policy <span aria-hidden="true">&rarr;</span>
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- About Section -->
+          <section class="lp-info-section" id="about" aria-labelledby="lp-about-title">
+            <div class="lp-container lp-info-grid">
+              <div class="lp-info-heading-col">
+                <h2 class="lp-section-title" id="lp-about-title">About</h2>
+                <p class="lp-section-lead">Built for creators, learners, and teams starting from zero or scaling up.</p>
+              </div>
+              <div class="lp-info-content">
+                <p>
+                  Everyone deserves a straightforward space to meet collaborators, share work, and bring ideas to life without needing a massive audience first.
+                </p>
+                <p>
+                  Social discovery, real-time messaging, communities, and shared project workspaces live together under one roof &mdash; backed by Firebase authentication and database security rules, Cloudinary media delivery, and optional read-only YouTube channel verification.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Help Section -->
+          <section class="lp-info-section" id="help" aria-labelledby="lp-help-title">
+            <div class="lp-container lp-info-grid">
+              <div class="lp-info-heading-col">
+                <h2 class="lp-section-title" id="lp-help-title">Help</h2>
+                <p class="lp-section-lead">Quick answers to common questions before you jump in.</p>
+              </div>
+              <div class="lp-faq-list">
+                <details class="lp-faq-item">
+                  <summary>Do I need followers or an existing audience to join?</summary>
+                  <p>No. Anyone can create an account, share posts and videos, join communities, and find people to collaborate with from day one.</p>
+                </details>
+                <details class="lp-faq-item">
+                  <summary>Is connecting a YouTube channel required?</summary>
+                  <p>No. Connecting a YouTube channel is completely optional during sign-up or in Settings, and requests read-only access only to verify ownership and sync your public uploads.</p>
+                </details>
+                <details class="lp-faq-item">
+                  <summary>How do I manage my privacy settings or delete my account?</summary>
+                  <p>Signed-in members can update visibility, messaging, and notification preferences in Settings, disconnect linked social accounts anytime, and delete their account or contact support.</p>
+                </details>
+                <details class="lp-faq-item">
+                  <summary>How can I contact support?</summary>
+                  <p>Once signed in, submit a ticket in Help &amp; Support, or email <a href="mailto:danielgiobari644@gmail.com" class="rich-link">danielgiobari644@gmail.com</a>.</p>
+                </details>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <!-- Minimal Footer (No repeated logo or brand wordmark) -->
+        <footer class="lp-footer">
+          <div class="lp-container lp-footer-inner">
+            <p class="lp-copyright">&copy; 2026 All rights reserved.</p>
+            <nav class="lp-footer-nav" aria-label="Footer navigation">
+              <a href="./" data-lp-nav="home">Home</a>
+              <a href="#about" data-lp-nav="about">About</a>
+              <a href="#features" data-lp-nav="features">Features</a>
+              <a href="#help" data-lp-nav="help">Help</a>
+              <a href="https://collab-sigma-one.vercel.app/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+              <a href="./terms.html">Terms of Service</a>
+            </nav>
+          </div>
+        </footer>
       </div>
-    </noscript>
-
-    <!-- Initial App Boot Loader -->
-    <div id="boot-screen" class="boot-screen" aria-live="polite">
-      <img src="./Neon_Collab_Play_Logo_dd5c4a45.png" alt="Collab" class="boot-logo" />
-      <p class="boot-caption">Create together. Grow together.</p>
     </div>
 
-    <!-- Public Homepage (No authentication required) -->
-    <div id="landing-root" hidden></div>
+    <script>
+      (function () {
+        var toggle = document.getElementById("lp-menu-toggle");
+        var drawer = document.getElementById("lp-mobile-drawer");
+        var menuIcon = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>';
+        var closeIcon = '<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>';
 
-    <!-- Unauthenticated / Auth & Onboarding Shell -->
-    <div id="auth-root" hidden></div>
-
-    <!-- Authenticated Application Shell -->
-    <div id="app-shell" class="app-shell" hidden>
-      <!-- Desktop Left Sidebar -->
-      <aside id="sidebar" class="sidebar" aria-label="Primary navigation"></aside>
-
-      <!-- Mobile Compact Top Bar -->
-      <header id="mobile-topbar" class="mobile-topbar" aria-label="Top navigation"></header>
-
-      <!-- Main Route View -->
-      <main id="main-content" class="main-content" tabindex="-1"></main>
-
-      <!-- Optional Desktop Right Contextual Panel -->
-      <aside id="right-panel" class="right-panel" aria-label="Contextual panel"></aside>
-
-      <!-- Mobile Fixed Bottom Navigation (5 Primary Destinations) -->
-      <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile navigation"></nav>
-    </div>
-
-    <!-- PWA Update & Offline Banners -->
-    <div id="offline-banner" class="offline-banner" role="status" hidden>
-      You are offline. Live feeds, messaging, and uploads will resume when reconnected.
-    </div>
-    <div id="update-banner" class="update-banner" role="status" hidden>
-      <span>A new version of Collab is ready.</span>
-      <button type="button" id="update-reload-btn" class="btn btn-primary btn-sm">Refresh</button>
-    </div>
-
-    <!-- Dynamic Overlays -->
-    <div id="install-float-root"></div>
-    <div id="call-root"></div>
-    <div id="modal-root"></div>
-    <div id="toast-root" class="toast-root" aria-live="polite"></div>
-
-    <script type="module" src="./app.js"></script>
+        function closeDrawer() {
+          if (!drawer || !toggle) return;
+          drawer.hidden = true;
+          toggle.setAttribute("aria-expanded", "false");
+          toggle.innerHTML = menuIcon;
+        }
+        if (toggle && drawer) {
+          toggle.addEventListener("click", function () {
+            if (drawer.hidden) {
+              drawer.hidden = false;
+              toggle.setAttribute("aria-expanded", "true");
+              toggle.innerHTML = closeIcon;
+            } else {
+              closeDrawer();
+            }
+          });
+        }
+        function setActive(key) {
+          document.querySelectorAll("[data-lp-nav]").forEach(function (a) {
+            a.classList.toggle("active", a.getAttribute("data-lp-nav") === key);
+          });
+        }
+        document.querySelectorAll("[data-lp-nav]").forEach(function (a) {
+          a.addEventListener("click", function (e) {
+            var key = a.getAttribute("data-lp-nav");
+            closeDrawer();
+            if (key === "home") {
+              e.preventDefault();
+              setActive("home");
+              window.history.replaceState({}, document.title, window.location.pathname);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            } else {
+              setActive(key);
+            }
+          });
+        });
+      })();
+    </script>
   </body>
 </html>

@@ -1,6 +1,6 @@
 // Collab Service Worker — App shell caching only (subpath-safe relative paths).
 // Never caches Firebase, Firestore, Auth, or Cloudinary API responses or private user data.
-const CACHE_VERSION = 'collab-shell-v9';
+const CACHE_VERSION = 'collab-shell-v10';
 const APP_SHELL = [
   './',
   './index.html',

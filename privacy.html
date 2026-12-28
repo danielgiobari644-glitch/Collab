@@ -11,7 +11,7 @@
     <meta property="og:image" content="./Neon_Collab_Play_Logo_dd5c4a45.png" />
 
     <link rel="manifest" href="./manifest.json" />
-    <meta name="theme-color" content="#09090D" />
+    <meta name="theme-color" content="#000000" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="./icon-192.png" />
 
@@ -21,47 +21,49 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body class="legal-body">
+    <div class="legal-bg-accent" aria-hidden="true"></div>
     <div class="legal-shell">
       <header class="legal-topbar">
-        <a href="./#home" class="brand-lockup">
-          <img src="./Neon_Collab_Play_Logo_dd5c4a45.png" alt="Collab" class="brand-logo-img" />
-          <span class="brand-wordmark">Collab</span>
+        <a href="./" class="lp-brand" aria-label="Collab Home">
+          <img src="./Neon_Collab_Play_Logo_dd5c4a45.png" alt="Collab" class="lp-brand-img" />
+          <span class="lp-brand-name">Collab</span>
         </a>
         <nav class="legal-nav" aria-label="Legal navigation">
+          <a href="./" class="legal-nav-link">Home</a>
           <a href="./privacy.html" class="legal-nav-link active" aria-current="page">Privacy Policy</a>
           <a href="./terms.html" class="legal-nav-link">Terms of Service</a>
-          <a href="./#home" class="btn btn-secondary btn-sm">Open App</a>
+          <a href="./#login" class="lp-cta-btn lp-cta-header">Explore Collab &rarr;</a>
         </nav>
       </header>
 
       <main class="legal-card">
         <div class="legal-hero">
-          <span class="verified-chip">Legal &amp; Privacy</span>
-          <h1 class="legal-title">Privacy Policy</h1>
-          <p class="legal-updated">Effective Date: December 27, 2026 &nbsp;&middot;&nbsp; Last Updated: December 27, 2026</p>
+          <p class="legal-kicker">Legal &amp; Privacy</p>
+          <h1 class="legal-title">Privacy <span class="lp-grad-text">Policy</span></h1>
+          <p class="legal-updated">Effective Date: December 27, 2026 &nbsp;&middot;&nbsp; Last Updated: December 28, 2026</p>
           <p class="legal-intro">
-            Welcome to <strong>Collab</strong> ("Create together. Grow together."). Your privacy matters to us. This Privacy Policy explains what information we collect, how we use and protect it, how optional Google and YouTube integrations work, and the choices you have over your data.
+            Your privacy matters. This Privacy Policy explains what information is collected, how it is used and protected, how optional Google and YouTube integrations work, and the controls you have over your data.
           </p>
         </div>
 
         <section class="legal-section">
           <h2>1. Information We Collect</h2>
           <ul>
-            <li><strong>Account &amp; Profile Data:</strong> When you create a Collab account, we collect your display name, unique username, email address, password (securely hashed and managed by Firebase Authentication), country, optional city, bio, website, creative roles, interests, skills, profile photo, and cover image.</li>
-            <li><strong>User-Generated Content:</strong> Posts, photos, videos, comments, messages, voice notes, community posts, collaboration opportunities, project workspace tasks, and support tickets you choose to create on Collab.</li>
+            <li><strong>Account &amp; Profile Data:</strong> When you register, we collect your display name, unique username, email address, password (securely hashed and managed by Firebase Authentication), country, optional city, bio, website, creative roles, interests, skills, profile photo, and cover image.</li>
+            <li><strong>User-Generated Content:</strong> Posts, photos, videos, comments, messages, voice notes, community posts, collaboration opportunities, project workspace tasks, and support tickets you choose to create.</li>
             <li><strong>Connections &amp; Activity:</strong> Follows, connection requests, mutual connections, likes, reposts, saves, notifications, and optional online presence status (which you can disable in Settings).</li>
-            <li><strong>Device &amp; Usage Information:</strong> Basic analytics and technical diagnostic events (via Firebase Analytics where supported) such as browser type, sign-in method, and feature usage to help keep Collab reliable and fast.</li>
+            <li><strong>Device &amp; Usage Information:</strong> Basic analytics and technical diagnostic events (via Firebase Analytics where supported) such as browser type, sign-in method, and feature usage to keep the platform reliable.</li>
           </ul>
         </section>
 
         <section class="legal-section">
           <h2>2. How We Use Your Information</h2>
           <ul>
-            <li>Authenticate your account, send real email verification and password reset links, and prevent fraud or abuse.</li>
-            <li>Display your public creator profile, posts, videos, and collaboration listings according to your chosen privacy settings.</li>
+            <li>Authenticate your account, send email verification and password reset links, and help prevent fraud or abuse.</li>
+            <li>Display your public profile, posts, videos, and collaboration listings according to your chosen privacy settings.</li>
             <li>Deliver real-time messaging, notifications, community discussions, and project workspace features.</li>
-            <li>Recommend relevant creators, posts, communities, and collaboration opportunities based on your stated interests and roles.</li>
-            <li>Operate, secure, troubleshoot, and improve Collab.</li>
+            <li>Recommend relevant creators, posts, communities, and collaboration opportunities based on your interests and roles.</li>
+            <li>Operate, secure, troubleshoot, and improve the service.</li>
           </ul>
           <p>We do <strong>not</strong> sell your personal information to third parties or use your personal data to serve third-party targeted ads.</p>
         </section>
@@ -69,22 +71,21 @@
         <section class="legal-section">
           <h2>3. Google &amp; YouTube API Data (Limited Use Disclosure)</h2>
           <p>
-            If you choose to link and verify your YouTube channel during sign-up or in Settings, Collab requests read-only access using the Google OAuth scope <code>https://www.googleapis.com/auth/youtube.readonly</code>.
+            If you choose to link and verify your YouTube channel during sign-up or in Settings, read-only access is requested using the Google OAuth scope <code>https://www.googleapis.com/auth/youtube.readonly</code>.
           </p>
           <ul>
             <li><strong>What we access:</strong> Your public YouTube channel details (channel ID, title, handle/custom URL, description, avatar, subscriber/view/video counts, and uploads playlist ID) and metadata for your recent public uploaded videos (video ID, title, description, thumbnail URL, publish date, duration, and view/like/comment counts).</li>
-            <li><strong>How we use it:</strong> Strictly to verify real ownership of your YouTube channel, display a verified badge on your Collab profile, list your synced videos on your profile, and let you voluntarily share individual videos into the Collab feed via YouTube's embedded player.</li>
-            <li><strong>Token handling:</strong> Your Google OAuth access token is kept only temporarily in your browser's memory during your active session to query the YouTube Data API v3. Collab <strong>never</strong> writes or stores your Google OAuth access token or refresh token in our database.</li>
-            <li><strong>Google API Limited Use Compliance:</strong> Collab's use and transfer of information received from Google APIs to any other app will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" class="rich-link">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
-            <li><strong>YouTube Privacy &amp; Revocation:</strong> Embedded videos and API data are also subject to the <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" class="rich-link">Google Privacy Policy</a>. You can disconnect your YouTube channel anytime inside Collab <strong>Settings &rarr; Social accounts</strong>, and you can revoke Collab's access at any time via your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" class="rich-link">Google Account Permissions</a> page.</li>
+            <li><strong>How we use it:</strong> Strictly to verify ownership of your YouTube channel, display a verified badge on your profile, list your synced videos on your profile, and let you share individual videos into the feed via YouTube's embedded player.</li>
+            <li><strong>Token handling:</strong> Your Google OAuth access token is kept only temporarily in your browser's memory during your active session to query the YouTube Data API v3. We <strong>never</strong> write or store your Google OAuth access token or refresh token in our database.</li>
+            <li><strong>Google API Limited Use Compliance:</strong> Use and transfer of information received from Google APIs to any other app adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" class="rich-link">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+            <li><strong>YouTube Privacy &amp; Revocation:</strong> Embedded videos and API data are also subject to the <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" class="rich-link">Google Privacy Policy</a>. You can disconnect your YouTube channel anytime in <strong>Settings &rarr; Social accounts</strong>, and revoke access at any time via your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" class="rich-link">Google Account Permissions</a> page.</li>
           </ul>
         </section>
 
         <section class="legal-section">
           <h2>4. Third-Party Services &amp; Infrastructure</h2>
-          <p>Collab relies on trusted infrastructure providers to operate without storing sensitive credentials unnecessarily:</p>
           <ul>
-            <li><strong>Google Firebase (Authentication, Cloud Firestore, Analytics):</strong> Manages sign-in, email verification, real-time database storage, and optional analytics. Data access is protected by Firebase Security Rules.</li>
+            <li><strong>Google Firebase (Authentication, Cloud Firestore, Analytics, Cloud Messaging):</strong> Manages sign-in, email verification, real-time database storage, push notifications, and optional analytics. Data access is protected by Firebase Security Rules.</li>
             <li><strong>Cloudinary:</strong> Hosts images and videos you upload directly from your browser using our unsigned upload preset for fast, optimized media delivery.</li>
             <li><strong>YouTube Data API v3 &amp; Embedded Player:</strong> Used only when you verify a channel or play a shared YouTube video (loaded via privacy-enhanced <code>youtube-nocookie.com</code> embeds).</li>
           </ul>
@@ -93,7 +94,7 @@
         <section class="legal-section">
           <h2>5. Local Storage &amp; Service Worker</h2>
           <p>
-            Collab uses browser <code>localStorage</code>, <code>sessionStorage</code>, and a Service Worker cache solely for essential app preferences (such as dark/light theme), email-verification resend cooldowns, PWA offline app-shell caching, and keeping your session responsive. We never cache private database responses or API credentials inside the Service Worker.
+            Browser <code>localStorage</code>, <code>sessionStorage</code>, and a Service Worker cache are used solely for essential app preferences (such as dark/light theme), email-verification resend cooldowns, PWA offline app-shell caching, and keeping your session responsive. Private database responses and API credentials are never cached inside the Service Worker.
           </p>
         </section>
 
@@ -103,7 +104,7 @@
             <li><strong>Visibility Controls:</strong> Adjust profile visibility, message privacy, connection privacy, location display, linked social display, and online activity status anytime in <strong>Settings &rarr; Privacy</strong>.</li>
             <li><strong>Editing &amp; Deleting Content:</strong> Edit or delete your posts, comments, opportunities, and profile information directly within the app.</li>
             <li><strong>Disconnecting YouTube:</strong> Remove your linked YouTube channel anytime in <strong>Settings &rarr; Social accounts</strong>.</li>
-            <li><strong>Account Deletion:</strong> You may delete your account and associated profile data through <strong>Settings</strong> or by contacting us at the email below. We retain data only as long as needed to provide the service or comply with legal obligations.</li>
+            <li><strong>Account Deletion:</strong> You may delete your account and associated profile data through <strong>Settings</strong> or by contacting support at the email below. Data is retained only as long as needed to provide the service or comply with legal obligations.</li>
           </ul>
         </section>
 
@@ -117,14 +118,14 @@
         <section class="legal-section">
           <h2>8. Children's Privacy</h2>
           <p>
-            Collab is not directed to children under 13 years of age (or the applicable minimum age in your jurisdiction). If we learn that an account has been created by a child without required consent, we will delete it promptly.
+            This platform is not directed to children under 13 years of age (or the applicable minimum age in your jurisdiction). If we learn that an account has been created by a child without required consent, we will delete it promptly.
           </p>
         </section>
 
         <section class="legal-section">
           <h2>9. Changes to This Privacy Policy</h2>
           <p>
-            We may update this Privacy Policy from time to time as Collab grows. Material updates will be reflected by changing the "Last Updated" date at the top of this page.
+            We may update this Privacy Policy from time to time. Material updates will be reflected by changing the "Last Updated" date at the top of this page.
           </p>
         </section>
 
@@ -133,19 +134,17 @@
           <p>
             If you have questions about this Privacy Policy, data requests, or privacy concerns, contact us at:
             <br />
-            <strong>Collab Support:</strong> <a href="mailto:danielgiobari644@gmail.com" class="rich-link">danielgiobari644@gmail.com</a>
+            <strong>Support Email:</strong> <a href="mailto:danielgiobari644@gmail.com" class="rich-link">danielgiobari644@gmail.com</a>
           </p>
         </section>
       </main>
 
       <footer class="legal-footer">
-        <span>&copy; 2026 Collab. Create together. Grow together.</span>
+        <span>&copy; 2026 All rights reserved.</span>
         <div class="legal-footer-links">
+          <a href="./">Home</a>
           <a href="./privacy.html">Privacy Policy</a>
-          <span>&middot;</span>
           <a href="./terms.html">Terms of Service</a>
-          <span>&middot;</span>
-          <a href="./#home">Back to Collab</a>
         </div>
       </footer>
     </div>

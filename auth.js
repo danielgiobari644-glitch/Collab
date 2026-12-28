@@ -72,6 +72,9 @@ export function renderAuthScreen(root, initialMode = "login") {
 
         <section class="auth-panel">
           <div class="auth-card">
+            <div style="margin-bottom:14px;">
+              <a href="./" class="auth-back-link">&larr; Back to home</a>
+            </div>
             <div class="auth-mobile-brand">
               <img src="${BRAND_LOGO_URL}" alt="Collab" class="brand-logo-img" />
               <span class="brand-wordmark" style="font-size:19px;font-weight:700;">Collab</span>
@@ -158,7 +161,7 @@ export function renderAuthScreen(root, initialMode = "login") {
               `}
             `}
             <div class="auth-legal-links">
-              <a href="./privacy.html">Privacy Policy</a>
+              <a href="https://collab-sigma-one.vercel.app/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
               <span aria-hidden="true">&middot;</span>
               <a href="./terms.html">Terms of Service</a>
             </div>

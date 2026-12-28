@@ -13,6 +13,7 @@ import {
   renderEmailVerificationScreen, clearEmailVerificationScreen,
   shouldRequireEmailVerification
 } from "./auth.js";
+import { renderLandingPage } from "./landing.js";
 import { renderHomeFeed, renderVideosFeed, renderPostDetail, openPostComposer } from "./feed.js";
 import { renderDiscover } from "./discover.js";
 import { renderProfile, acceptConnectionRequest, declineConnectionRequest } from "./profile.js";
@@ -103,7 +104,9 @@ async function triggerInstall() {
 function renderFloatingInstall() {
   const root = document.getElementById("install-float-root");
   if (!root) return;
-  const shouldShow = !isStandalone && !installInstalled && !installDismissed;
+  const landingRoot = document.getElementById("landing-root");
+  const onLanding = landingRoot && !landingRoot.hidden;
+  const shouldShow = !onLanding && !isStandalone && !installInstalled && !installDismissed;
   if (!shouldShow) {
     root.innerHTML = "";
     return;
@@ -456,7 +459,49 @@ async function handleRoute() {
   }
 }
 
-window.addEventListener("hashchange", handleRoute);
+function renderSignedOutView() {
+  const boot = document.getElementById("boot-screen");
+  const landingRoot = document.getElementById("landing-root");
+  const authRoot = document.getElementById("auth-root");
+  const shell = document.getElementById("app-shell");
+  if (boot) boot.hidden = true;
+  if (shell) shell.hidden = true;
+
+  const rawHash = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+  const baseHash = rawHash.split("?")[0].split("/")[0];
+
+  if (["login", "signin", "signup", "register", "auth", "reset"].includes(baseHash)) {
+    const mode = baseHash === "signup" || baseHash === "register" ? "register" : baseHash === "reset" ? "reset" : "login";
+    if (landingRoot) landingRoot.hidden = true;
+    if (authRoot) {
+      authRoot.hidden = false;
+      renderAuthScreen(authRoot, mode);
+    }
+    renderFloatingInstall();
+    return;
+  }
+
+  if (authRoot) authRoot.hidden = true;
+  if (landingRoot) {
+    landingRoot.hidden = false;
+    const section = ["about", "features", "help", "privacy"].includes(baseHash) ? baseHash : "";
+    renderLandingPage(landingRoot, {
+      initialSection: section,
+      onExplore: () => {
+        window.location.hash = "login";
+      }
+    });
+  }
+  renderFloatingInstall();
+}
+
+window.addEventListener("hashchange", () => {
+  if (!state.user) {
+    renderSignedOutView();
+    return;
+  }
+  handleRoute();
+});
 
 // ============================================================
 // Auth Boot Sequence & Presence
@@ -524,10 +569,12 @@ const pendingEmailActionReady = handlePendingEmailActionLink();
 
 async function continueSignedInFlow(user) {
   const boot = document.getElementById("boot-screen");
+  const landingRoot = document.getElementById("landing-root");
   const authRoot = document.getElementById("auth-root");
   const shell = document.getElementById("app-shell");
   const currentUser = auth.currentUser || user;
   state.user = currentUser;
+  if (landingRoot) landingRoot.hidden = true;
 
   try {
     await loadUserSessionData(currentUser);
@@ -586,6 +633,7 @@ onAuthStateChanged(auth, async (user) => {
   clearEmailVerificationScreen();
 
   const boot = document.getElementById("boot-screen");
+  const landingRoot = document.getElementById("landing-root");
   const authRoot = document.getElementById("auth-root");
   const shell = document.getElementById("app-shell");
 
@@ -596,13 +644,11 @@ onAuthStateChanged(auth, async (user) => {
     state.isAdmin = false;
     state.followedIds.clear();
     state.blockedIds.clear();
-    boot.hidden = true;
-    shell.hidden = true;
-    authRoot.hidden = false;
-    renderAuthScreen(authRoot, "login");
-    renderFloatingInstall();
+    renderSignedOutView();
     return;
   }
+
+  if (landingRoot) landingRoot.hidden = true;
 
   // Ask email/password users to verify their real email during sign-up (and on login if unverified)
   if (shouldRequireEmailVerification(activeUser)) {
@@ -622,6 +668,7 @@ function startAppShell() {
   startNotificationBadgeListener(() => updateBadgeDOM());
   startGlobalMessagingListeners(() => updateBadgeDOM());
   renderRightPanel();
-  if (!window.location.hash) navigate("home");
+  const h = (window.location.hash || "").replace(/^#\/?/, "").toLowerCase();
+  if (!h || ["login", "signin", "signup", "register", "auth", "reset", "landing"].includes(h)) navigate("home");
   else handleRoute();
 }
